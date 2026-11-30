@@ -3,11 +3,16 @@ import { Float, OrbitControls, Sparkles } from '@react-three/drei'
 import { Suspense, useMemo } from 'react'
 import * as THREE from 'three'
 import type { ItemKind } from '../features/fusion/fusion-store'
+import { PointCloudPreview } from '../features/generation/components/point-cloud-preview'
+import type { RealtimePointCloud } from '../features/generation/hooks/use-point-cloud-generation'
 
 interface FusionSceneProps {
   leftItem: ItemKind
   rightItem: ItemKind
   isFusing: boolean
+  pointCloud: RealtimePointCloud | null
+  onPointCloudApplied: (version: number) => void
+  onPointCloudProgress: (count: number) => void
   onSelect: (side: 'left' | 'right', item: ItemKind) => void
 }
 
@@ -222,6 +227,9 @@ function SceneContents({
   leftItem,
   rightItem,
   isFusing,
+  pointCloud,
+  onPointCloudApplied,
+  onPointCloudProgress,
   onSelect,
 }: FusionSceneProps) {
   return (
@@ -276,11 +284,23 @@ function SceneContents({
           )}
         </group>
       </Float>
-      <Float speed={1.05} rotationIntensity={0.03} floatIntensity={0.12}>
-        <group position={[0, 1.75, -0.1]} scale={1.26}>
-          <Sapling onClick={() => undefined} mature />
+      {pointCloud ? (
+        <group position={[0, 1.75, -0.1]}>
+          <PointCloudPreview
+            cloud={pointCloud}
+            visible
+            printing={isFusing}
+            onApplied={onPointCloudApplied}
+            onProgress={onPointCloudProgress}
+          />
         </group>
-      </Float>
+      ) : (
+        <Float speed={1.05} rotationIntensity={0.03} floatIntensity={0.12}>
+          <group position={[0, 1.75, -0.1]} scale={1.26}>
+            <Sapling onClick={() => undefined} mature />
+          </group>
+        </Float>
+      )}
       <FloatingRock position={[-5.5, 0.7, -1.4]} scale={1.2} />
       <FloatingRock position={[5.3, -0.2, -1.8]} scale={0.85} />
       <FloatingRock position={[1.7, 3.3, -2]} scale={0.55} />

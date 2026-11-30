@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { gsap } from 'gsap';
-import { History, Mouse, Sparkles, Volume2, X } from 'lucide-react';
+import { History, LoaderCircle, Mouse, Sparkles, Volume2, WandSparkles, X } from 'lucide-react';
 import { useFusionStore } from './fusion-store';
+import { usePointCloudGeneration } from '../generation/hooks/use-point-cloud-generation';
 
 const FusionScene = lazy(() => import('../../scene/FusionScene').then((module) => ({ default: module.FusionScene })));
 
@@ -21,6 +22,9 @@ export function FusionPage() {
   const history = useFusionStore((state) => state.history);
   const selectItem = useFusionStore((state) => state.selectItem);
   const fuse = useFusionStore((state) => state.fuse);
+  const pointCloudGeneration = usePointCloudGeneration();
+  const [printedPoints, setPrintedPoints] = useState(0);
+  const [appliedVersion, setAppliedVersion] = useState(0);
 
   useEffect(() => {
     const timeline = gsap.timeline({ defaults: { ease: 'power3.out' } });
@@ -40,7 +44,10 @@ export function FusionPage() {
           <FusionScene
             leftItem={selectedLeft}
             rightItem={selectedRight}
-            isFusing={status === 'fusing'}
+            isFusing={status === 'fusing' || pointCloudGeneration.status === 'running' || pointCloudGeneration.status === 'reconnecting'}
+            pointCloud={pointCloudGeneration.cloud}
+            onPointCloudApplied={setAppliedVersion}
+            onPointCloudProgress={setPrintedPoints}
             onSelect={selectItem}
           />
         </Suspense>
@@ -96,10 +103,39 @@ export function FusionPage() {
       </div>
 
       <div className="utility-buttons">
+        <button
+          type="button"
+          aria-label="使用演示图生成实时点云"
+          title="生成实时点云（内置演示图）"
+          className="utility-button point-cloud-launch"
+          onClick={() => { setPrintedPoints(0); setAppliedVersion(0); void pointCloudGeneration.startDemo(); }}
+          disabled={pointCloudGeneration.status === 'submitting' || pointCloudGeneration.status === 'running' || pointCloudGeneration.status === 'reconnecting'}
+        >
+          {pointCloudGeneration.status === 'submitting' ? <LoaderCircle size={17} className="spin" /> : <WandSparkles size={17} />}
+        </button>
         <button type="button" aria-label="切换音效" className="utility-button"><Volume2 size={17} /></button>
         <span className="utility-divider" />
         <span className="realm-label"><i /> 星界 · 01</span>
       </div>
+
+      {pointCloudGeneration.status !== 'idle' && (
+        <section className="generation-status-card" aria-live="polite" aria-label="实时点云生成状态">
+          <div className="generation-status-heading">
+            <span className={`generation-state-dot generation-state-dot--${pointCloudGeneration.status}`} />
+            <strong>
+              {pointCloudGeneration.status === 'submitting' ? '准备推理任务' : pointCloudGeneration.status === 'completed' ? '点云生成完成' : pointCloudGeneration.status === 'failed' ? '生成遇到问题' : pointCloudGeneration.status === 'reconnecting' ? '正在恢复实时连接' : '正在生成点云'}
+            </strong>
+            <span>{pointCloudGeneration.completedSteps}/{pointCloudGeneration.totalSteps}</span>
+          </div>
+          <div className="generation-progress-track"><i style={{ width: `${Math.min(100, pointCloudGeneration.completedSteps / pointCloudGeneration.totalSteps * 100)}%` }} /></div>
+          <p>
+            {pointCloudGeneration.cloud
+              ? `中间预览 ${pointCloudGeneration.cloud.version} · 第 ${pointCloudGeneration.cloud.sourceStep} 步 · 已呈现 ${printedPoints.toLocaleString()}/${pointCloudGeneration.cloud.pointCount.toLocaleString()} 点${appliedVersion >= pointCloudGeneration.cloud.version ? ' · 预览完成' : ''}`
+              : '使用内置演示图启动图生 3D；无需上传本地文件。'}
+          </p>
+          {pointCloudGeneration.error && <p className="generation-error">{pointCloudGeneration.error}</p>}
+        </section>
+      )}
 
       {historyOpen && (
         <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryOpen(false); }}>
