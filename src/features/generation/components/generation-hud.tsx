@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, LoaderCircle, WandSparkles } from 'lucide-react';
 import type { PointCloudTaskStatus, RealtimePointCloud } from '../hooks/use-point-cloud-generation';
 
@@ -64,42 +64,29 @@ export function GenerationHud({
     return () => window.clearInterval(timer);
   }, [terminal, startedAt]);
 
-  if (status === 'idle') return null;
-
   const elapsed = startedAt ? Math.max(0, ((finishedAt ?? now) - startedAt) / 1000) : null;
   const finalizing = !modelUrl && status !== 'failed' && totalSteps > 0 && completedSteps >= totalSteps;
   const progress = modelUrl || status === 'completed' ? 100 : finalizing ? 100 : totalSteps > 0 ? Math.min(100, (completedSteps / totalSteps) * 100) : 0;
   const busy = !terminal && !modelUrl;
 
-  const title = useMemo(() => {
-    if (status === 'failed') return '生成失败';
-    if (modelUrl) return '3D 模型已生成';
-    if (modelLoading) return '正在读取完整模型';
-    if (status === 'reconnecting') return '正在恢复实时连接';
-    if (finalizing) return '正在生成最终网格';
-    return STAGE_LABELS[stage ?? status] ?? '正在生成';
-  }, [status, stage, modelUrl, modelLoading, finalizing]);
+  let title = STAGE_LABELS[stage ?? status] ?? '正在生成';
+  if (status === 'failed') title = '生成失败';
+  else if (modelUrl) title = '3D 模型已生成';
+  else if (modelLoading) title = '正在读取完整模型';
+  else if (status === 'reconnecting') title = '正在恢复实时连接';
+  else if (finalizing) title = '正在生成最终网格';
 
-  const detail = useMemo(() => {
-    if (error) return error;
-    if (sceneError) return sceneError;
-    if (modelUrl) {
-      return '完整几何模型已生成；当前为概念图主色预览材质，未烘焙贴图。';
-    }
-    if (modelLoading) {
-      return '任务已完成，正在读取完整 GLB 模型…';
-    }
-    if (finalizing) {
-      return `采样 ${completedSteps}/${totalSteps} 已完成，正在解码最终网格并导出 GLB，请稍候。`;
-    }
-    if (cloud) {
-      const applied = appliedVersion >= cloud.version ? ' · 点云已呈现完整' : '';
-      return `中间点云 V${cloud.version}（非最终模型）· 已呈现 ${printedPoints.toLocaleString()}/${cloud.pointCount.toLocaleString()} 点${applied}`;
-    }
-    if (status === 'queued') return '任务已提交，正在等待推理资源。';
-    if (status === 'submitting') return '正在把确认后的概念图提交给图生 3D 服务。';
-    return `形状采样 ${completedSteps}/${totalSteps} · 中间点云会在第 24 步左右出现。`;
-  }, [error, sceneError, modelUrl, finalizing, completedSteps, totalSteps, cloud, appliedVersion, printedPoints, status]);
+  let detail = `形状采样 ${completedSteps}/${totalSteps} · 中间点云会在第 24 步左右出现。`;
+  if (error) detail = error;
+  else if (sceneError) detail = sceneError;
+  else if (modelUrl) detail = '完整几何模型已生成；当前为概念图主色预览材质，未烘焙贴图。';
+  else if (modelLoading) detail = '任务已完成，正在读取完整 GLB 模型…';
+  else if (finalizing) detail = `采样 ${completedSteps}/${totalSteps} 已完成，正在解码最终网格并导出 GLB，请稍候。`;
+  else if (cloud) detail = `中间点云 V${cloud.version}（非最终模型）· 已呈现 ${printedPoints.toLocaleString()}/${cloud.pointCount.toLocaleString()} 点${appliedVersion >= cloud.version ? ' · 点云已呈现完整' : ''}`;
+  else if (status === 'queued') detail = '任务已提交，正在等待推理资源。';
+  else if (status === 'submitting') detail = '正在把确认后的概念图提交给图生 3D 服务。';
+
+  if (status === 'idle') return null;
 
   return (
     <section

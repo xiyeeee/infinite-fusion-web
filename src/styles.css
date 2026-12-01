@@ -213,3 +213,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.fatal-error { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 100svh; padding: 24px; text-align: center; color: #f6ead2; background: #080d1d; }
+.fatal-error h1 { margin: 0; font: 600 24px var(--serif); letter-spacing: .08em; }
+.fatal-error p { margin: 0; color: #9fb0bf; font: 13px var(--serif); }
+.fatal-error pre { max-width: min(640px, 100%); overflow: auto; padding: 12px; border: 1px solid rgba(255, 142, 134, .3); border-radius: 8px; color: #ffb1a8; background: rgba(255, 142, 134, .06); font: 11px/1.5 ui-monospace, monospace; }
+.fatal-error button { padding: 9px 16px; border: 1px solid rgba(125, 234, 207, .6); border-radius: 7px; color: #effff3; background: rgba(47, 145, 126, .8); cursor: pointer; font: 12px var(--serif); }
