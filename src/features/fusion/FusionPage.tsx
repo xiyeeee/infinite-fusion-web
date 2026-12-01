@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { gsap } from 'gsap';
-import { ArrowRight, Box, History, LoaderCircle, RefreshCw, Sparkles, Volume2, WandSparkles, X } from 'lucide-react';
+import { ArrowRight, Box, History, LoaderCircle, RefreshCw, Sparkles, WandSparkles, X } from 'lucide-react';
 import { useFusionStore } from './fusion-store';
 import { usePointCloudGeneration } from '../generation/hooks/use-point-cloud-generation';
 import { useTextToImageAgent } from '../generation/hooks/use-text-to-image-agent';
 import { extractImageTint } from '../generation/lib/image-color';
 import { fetchTaskResult } from '../generation/lib/point-cloud-api';
 import { GenerationGallery } from '../generation/components/generation-gallery';
-import type { ConceptRecord, GalleryTab, ModelRecord } from '../generation/components/generation-gallery';
+import { GenerationHud } from '../generation/components/generation-hud';
+import type { ConceptRecord, ModelRecord } from '../generation/components/generation-gallery';
 
 const GenerationViewport = lazy(() =>
   import('../generation/components/generation-viewport').then((module) => ({ default: module.GenerationViewport })),
@@ -26,9 +27,9 @@ export function FusionPage() {
   const [appliedVersion, setAppliedVersion] = useState(0);
   const [concepts, setConcepts] = useState<ConceptRecord[]>([]);
   const [models, setModels] = useState<ModelRecord[]>([]);
-  const [galleryTab, setGalleryTab] = useState<GalleryTab>('images');
   const [activeKind, setActiveKind] = useState<'concept' | 'model' | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [sceneError, setSceneError] = useState<string | null>(null);
   const submittedPromptRef = useRef('');
   const previousConceptRef = useRef<unknown>(null);
   const pendingConceptRef = useRef<ConceptRecord | null>(null);
@@ -62,7 +63,6 @@ export function FusionPage() {
       createdAt: Date.now(),
     };
     setConcepts((current) => [record, ...current].slice(0, 60));
-    setGalleryTab('images');
     setActiveKind('concept');
     setActiveId(record.id);
     void extractImageTint(image.imageDataUrl)
@@ -107,7 +107,6 @@ export function FusionPage() {
           });
           return next;
         });
-        setGalleryTab('models');
         setActiveKind('model');
         setActiveId(record.id);
       })
@@ -123,7 +122,6 @@ export function FusionPage() {
   const canGenerate3d = Boolean(activeConceptForModel) && !activeConceptModel && !pointCloudBusy;
   const liveCloud = pointCloudBusy ? pointCloudGeneration.cloud : null;
   const sceneModelUrl = pointCloudBusy ? null : activeKind === 'model' ? activeModel?.modelUrl ?? null : activeKind === null ? pointCloudGeneration.modelUrl : null;
-  const sceneConceptUrl = activeKind === 'concept' ? activeConcept?.imageDataUrl ?? null : null;
   const activeModelTint = activeModel ? concepts.find((item) => item.imageDataUrl === activeModel.conceptImageDataUrl)?.tint ?? activeModel.tint : null;
   const modelTint = activeModelTint ?? activeConcept?.tint ?? '#d5b57c';
   const hudStatus = pointCloudGeneration.status === 'idle' && activeModel ? 'completed' : pointCloudGeneration.status;
@@ -146,39 +144,21 @@ export function FusionPage() {
     void pointCloudGeneration.startFromGeneratedImage(concept.imageDataUrl);
   };
 
-  const selectConcept = (record: ConceptRecord) => {
-    setActiveKind('concept');
-    setActiveId(record.id);
-    setPrompt(record.prompt);
-    setGalleryTab('images');
-  };
-
   const selectModel = (record: ModelRecord) => {
     setActiveKind('model');
     setActiveId(record.id);
     setPrompt(record.prompt);
-    setGalleryTab('models');
   };
 
   return (
     <main className="fusion-app">
       <Suspense fallback={<div className="scene-loading" role="status">正在唤醒星界…</div>}>
         <GenerationViewport
-          status={hudStatus}
-          stage={pointCloudGeneration.stage}
-          taskId={pointCloudGeneration.taskId}
-          startedAt={pointCloudGeneration.startedAt}
-          finishedAt={pointCloudGeneration.finishedAt}
-          completedSteps={pointCloudGeneration.completedSteps}
-          totalSteps={pointCloudGeneration.totalSteps}
           cloud={liveCloud}
           modelUrl={hudModelUrl ?? sceneModelUrl}
-          conceptImageDataUrl={sceneConceptUrl}
           modelTint={modelTint}
-          modelLoading={pointCloudGeneration.modelLoading}
-          error={pointCloudGeneration.error}
-          printedPoints={printedPoints}
-          appliedVersion={appliedVersion}
+          printing={pointCloudGeneration.status === 'running' || pointCloudGeneration.status === 'reconnecting'}
+          onSceneError={setSceneError}
           onPointCloudApplied={setAppliedVersion}
           onPointCloudProgress={setPrintedPoints}
         />
@@ -206,13 +186,27 @@ export function FusionPage() {
       </header>
 
       <GenerationGallery
-        concepts={concepts}
         models={models}
-        tab={galleryTab}
-        activeKind={activeKind}
-        activeId={activeId}
-        onTabChange={setGalleryTab}
-        onSelectConcept={selectConcept}
+        activeId={activeKind === 'model' ? activeId : null}
+        status={(
+          <GenerationHud
+            inline
+            status={hudStatus}
+            stage={pointCloudGeneration.stage}
+            taskId={pointCloudGeneration.taskId}
+            startedAt={pointCloudGeneration.startedAt}
+            finishedAt={pointCloudGeneration.finishedAt}
+            completedSteps={pointCloudGeneration.completedSteps}
+            totalSteps={pointCloudGeneration.totalSteps}
+            cloud={liveCloud}
+            modelUrl={hudModelUrl}
+            modelLoading={pointCloudGeneration.modelLoading}
+            error={pointCloudGeneration.error}
+            printedPoints={printedPoints}
+            appliedVersion={appliedVersion}
+            sceneError={sceneError}
+          />
+        )}
         onSelectModel={selectModel}
       />
 
@@ -243,12 +237,6 @@ export function FusionPage() {
         )}
       </form>
       {textToImage.error && <p className="composer-error" role="alert">{textToImage.error}</p>}
-
-      <div className="utility-buttons">
-        <button type="button" aria-label="切换音效" className="utility-button"><Volume2 size={17} /></button>
-        <span className="utility-divider" />
-        <span className="realm-label"><i /> 星界 · 01</span>
-      </div>
 
       {historyOpen && (
         <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryOpen(false); }}>

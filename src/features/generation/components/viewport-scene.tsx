@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { AnimationMixer, Box3, BufferGeometry, Float32BufferAttribute, Line, Material, Mesh, MeshStandardMaterial, PerspectiveCamera, Points, Texture, TextureLoader, Vector3 } from 'three';
+import { AnimationMixer, Box3, BufferGeometry, Float32BufferAttribute, Line, Material, Mesh, MeshStandardMaterial, PerspectiveCamera, Points, Texture, Vector3 } from 'three';
 import type { Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
@@ -11,11 +11,8 @@ import type { RealtimePointCloud } from '../hooks/use-point-cloud-generation';
 export interface ViewportSceneProps {
   cloud: RealtimePointCloud | null;
   modelUrl: string | null;
-  conceptImageDataUrl: string | null;
   modelTint: string;
   printing: boolean;
-  reset: number;
-  grid: boolean;
   onModelError: () => void;
   onPointCloudApplied: (version: number) => void;
   onPointCloudProgress: (count: number) => void;
@@ -121,33 +118,6 @@ function LoadedModel({ url, tint, onError }: { url: string; tint: string; onErro
   );
 }
 
-function ConceptPreview({ url }: { url: string }) {
-  const [texture, setTexture] = useState<Texture | null>(null);
-  useEffect(() => {
-    let disposed = false;
-    const loaded = new TextureLoader().load(url, (item) => { if (!disposed) setTexture(item); });
-    return () => {
-      disposed = true;
-      loaded.dispose();
-    };
-  }, [url]);
-
-  if (!texture) return null;
-  return (
-    <group>
-      <mesh>
-        <planeGeometry args={[2.2, 2.2]} />
-        <meshBasicMaterial map={texture} toneMapped={false} />
-      </mesh>
-      <mesh position={[0, 0, -0.03]}>
-        <planeGeometry args={[2.3, 2.3]} />
-        <meshBasicMaterial color="#5dd8cb" transparent opacity={0.12} />
-      </mesh>
-      <pointLight position={[0, 0, 0.5]} color="#79e2d5" intensity={0.9} distance={3} />
-    </group>
-  );
-}
-
 function WaitingCloud({ reducedMotion }: { reducedMotion: boolean }) {
   const points = useRef<Points>(null);
   const geometry = useMemo(() => {
@@ -176,7 +146,7 @@ function WaitingCloud({ reducedMotion }: { reducedMotion: boolean }) {
   );
 }
 
-function SceneControls({ reset, onFailure }: { reset: number; onFailure: () => void }) {
+function SceneControls({ onFailure }: { onFailure: () => void }) {
   const { camera, gl, invalidate } = useThree();
   useEffect(() => {
     if (!(camera instanceof PerspectiveCamera)) return;
@@ -197,7 +167,7 @@ function SceneControls({ reset, onFailure }: { reset: number; onFailure: () => v
       controls.dispose();
       gl.domElement.removeEventListener('webglcontextlost', lost);
     };
-  }, [camera, gl, invalidate, reset, onFailure]);
+  }, [camera, gl, invalidate, onFailure]);
   return null;
 }
 
@@ -212,7 +182,7 @@ function usePageVisible() {
   return visible;
 }
 
-function SceneContents({ cloud, modelUrl, conceptImageDataUrl, modelTint, printing, reset, grid, onModelError, onPointCloudApplied, onPointCloudProgress }: ViewportSceneProps) {
+function SceneContents({ cloud, modelUrl, modelTint, printing, onModelError, onPointCloudApplied, onPointCloudProgress }: ViewportSceneProps) {
   const visible = usePageVisible();
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
   const [contextFailed, setContextFailed] = useState(false);
@@ -244,11 +214,10 @@ function SceneContents({ cloud, modelUrl, conceptImageDataUrl, modelTint, printi
         {!contextFailed && !cloud && modelUrl && (
           <LoadedModel url={modelUrl} tint={modelTint} onError={() => { setContextFailed(true); onModelError(); }} />
         )}
-        {!contextFailed && !cloud && !modelUrl && conceptImageDataUrl && <ConceptPreview url={conceptImageDataUrl} />}
-        {!contextFailed && !cloud && !modelUrl && !conceptImageDataUrl && <WaitingCloud reducedMotion={reducedMotion} />}
+        {!contextFailed && !cloud && !modelUrl && <WaitingCloud reducedMotion={reducedMotion} />}
       </group>
-      {grid && <gridHelper args={[30, 60, '#575b55', '#454943']} material-transparent material-opacity={0.35} position={[0, -1.35, 0]} />}
-      <SceneControls reset={reset} onFailure={() => setContextFailed(true)} />
+      <gridHelper args={[30, 60, '#575b55', '#454943']} material-transparent material-opacity={0.35} position={[0, -1.35, 0]} />
+      <SceneControls onFailure={() => setContextFailed(true)} />
     </Canvas>
   );
 }

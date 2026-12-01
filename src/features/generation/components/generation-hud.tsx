@@ -23,6 +23,7 @@ const formatElapsed = (seconds: number) => {
 };
 
 export interface GenerationHudProps {
+  inline?: boolean;
   status: PointCloudTaskStatus;
   stage: string | null;
   taskId: string | null;
@@ -40,6 +41,7 @@ export interface GenerationHudProps {
 }
 
 export function GenerationHud({
+  inline = false,
   status,
   stage,
   taskId,
@@ -90,7 +92,7 @@ export function GenerationHud({
 
   return (
     <section
-      className={`generation-hud ${status === 'failed' ? 'generation-hud--failed' : ''} ${modelUrl ? 'generation-hud--done' : ''}`}
+      className={`generation-hud ${inline ? 'generation-hud--inline' : ''} ${status === 'failed' ? 'generation-hud--failed' : ''} ${modelUrl ? 'generation-hud--done' : ''}`}
       aria-live="polite"
       aria-label="3D 模型生成状态"
     >
