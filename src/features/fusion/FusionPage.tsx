@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { gsap } from 'gsap';
-import { ArrowRight, Box, History, LoaderCircle, Mouse, RefreshCw, Sparkles, Volume2, WandSparkles, X } from 'lucide-react';
+import { ArrowRight, Box, History, LoaderCircle, RefreshCw, Sparkles, Volume2, WandSparkles, X } from 'lucide-react';
 import { useFusionStore } from './fusion-store';
 import { usePointCloudGeneration } from '../generation/hooks/use-point-cloud-generation';
 import { useTextToImageAgent } from '../generation/hooks/use-text-to-image-agent';
 import { extractImageTint } from '../generation/lib/image-color';
+import { fetchTaskResult } from '../generation/lib/point-cloud-api';
+import { GenerationGallery } from '../generation/components/generation-gallery';
+import type { ConceptRecord, GalleryTab, ModelRecord } from '../generation/components/generation-gallery';
 
 const GenerationViewport = lazy(() =>
   import('../generation/components/generation-viewport').then((module) => ({ default: module.GenerationViewport })),
@@ -14,65 +17,163 @@ export function FusionPage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
   const headerRef = useRef<HTMLElement>(null);
-  const actionRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const history = useFusionStore((state) => state.history);
   const pointCloudGeneration = usePointCloudGeneration();
+  const startFromGeneratedImage = pointCloudGeneration.startFromGeneratedImage;
   const textToImage = useTextToImageAgent();
   const [printedPoints, setPrintedPoints] = useState(0);
   const [appliedVersion, setAppliedVersion] = useState(0);
-  const [modelTint, setModelTint] = useState('#d5b57c');
+  const [concepts, setConcepts] = useState<ConceptRecord[]>([]);
+  const [models, setModels] = useState<ModelRecord[]>([]);
+  const [galleryTab, setGalleryTab] = useState<GalleryTab>('images');
+  const [activeKind, setActiveKind] = useState<'concept' | 'model' | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const submittedPromptRef = useRef('');
+  const previousConceptRef = useRef<unknown>(null);
+  const pendingConceptRef = useRef<ConceptRecord | null>(null);
+  const lastModelTaskRef = useRef<string | null>(null);
+  const ownedModelUrls = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const timeline = gsap.timeline({ defaults: { ease: 'power3.out' } });
     timeline.fromTo(headerRef.current, { y: -18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8 });
-    timeline.fromTo(actionRef.current, { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.8 }, '-=0.35');
     return () => {
       timeline.kill();
     };
   }, []);
 
-  useEffect(() => {
-    if (!textToImage.conceptImage) return;
-    let cancelled = false;
-    void extractImageTint(textToImage.conceptImage.imageDataUrl)
-      .then((color) => { if (!cancelled) setModelTint(color); })
-      .catch(() => { /* 取样失败时保留默认金色。 */ });
-    return () => { cancelled = true; };
-  }, [textToImage.conceptImage]);
+  useEffect(() => () => {
+    ownedModelUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    ownedModelUrls.current.clear();
+  }, []);
 
-  const buildThreeDimensionalModel = () => {
-    if (!textToImage.conceptImage) return;
+  useEffect(() => {
+    const image = textToImage.conceptImage;
+    if (!image || image === previousConceptRef.current) return;
+    previousConceptRef.current = image;
+    const record: ConceptRecord = {
+      id: crypto.randomUUID(),
+      prompt: submittedPromptRef.current,
+      revisedPrompt: image.revisedPrompt,
+      imageDataUrl: image.imageDataUrl,
+      imageModel: image.imageModel,
+      tint: '#d5b57c',
+      createdAt: Date.now(),
+    };
+    setConcepts((current) => [record, ...current].slice(0, 60));
+    setGalleryTab('images');
+    setActiveKind('concept');
+    setActiveId(record.id);
+    void extractImageTint(image.imageDataUrl)
+      .then((tint) => setConcepts((current) => current.map((item) => (item.id === record.id ? { ...item, tint } : item))))
+      .catch(() => { /* 取样失败时保留默认金色。 */ });
+    // 图片生成成功后自动进入图生 3D，不需要再手动点一次。
+    pendingConceptRef.current = record;
     setPrintedPoints(0);
     setAppliedVersion(0);
-    void pointCloudGeneration.startFromGeneratedImage(textToImage.conceptImage.imageDataUrl);
-  };
+    void startFromGeneratedImage(record.imageDataUrl);
+  }, [textToImage.conceptImage, startFromGeneratedImage]);
 
-  const generateConceptImage = () => {
-    pointCloudGeneration.reset();
-    void textToImage.generate(prompt);
-  };
+  useEffect(() => {
+    const { taskId, modelUrl } = pointCloudGeneration;
+    if (!taskId || !modelUrl || lastModelTaskRef.current === taskId) return;
+    const concept = pendingConceptRef.current;
+    if (!concept) return;
+    lastModelTaskRef.current = taskId;
+    let cancelled = false;
+    void fetchTaskResult(taskId)
+      .then((blob) => {
+        if (cancelled) return;
+        const url = URL.createObjectURL(blob);
+        ownedModelUrls.current.add(url);
+        const record: ModelRecord = {
+          id: crypto.randomUUID(),
+          taskId,
+          modelUrl: url,
+          prompt: concept.prompt,
+          conceptImageDataUrl: concept.imageDataUrl,
+          tint: concept.tint,
+          createdAt: Date.now(),
+        };
+        setModels((current) => {
+          const next = [record, ...current.filter((item) => item.taskId !== taskId)].slice(0, 60);
+          const kept = new Set(next.map((item) => item.modelUrl));
+          current.forEach((item) => {
+            if (!kept.has(item.modelUrl)) {
+              URL.revokeObjectURL(item.modelUrl);
+              ownedModelUrls.current.delete(item.modelUrl);
+            }
+          });
+          return next;
+        });
+        setGalleryTab('models');
+        setActiveKind('model');
+        setActiveId(record.id);
+      })
+      .catch(() => { /* 保留当前概念图；任务结果仍可稍后重试。 */ });
+    return () => { cancelled = true; };
+  }, [pointCloudGeneration.taskId, pointCloudGeneration.modelUrl]);
 
   const pointCloudBusy = ['submitting', 'queued', 'running', 'reconnecting'].includes(pointCloudGeneration.status);
+  const activeConcept = activeKind === 'concept' ? concepts.find((item) => item.id === activeId) ?? null : null;
+  const activeModel = activeKind === 'model' ? models.find((item) => item.id === activeId) ?? null : null;
+  const activeConceptForModel = activeConcept ?? (activeKind === 'model' && activeModel ? concepts.find((item) => item.imageDataUrl === activeModel.conceptImageDataUrl) ?? null : null);
+  const activeConceptModel = activeConceptForModel ? models.find((item) => item.conceptImageDataUrl === activeConceptForModel.imageDataUrl) ?? null : null;
+  const canGenerate3d = Boolean(activeConceptForModel) && !activeConceptModel && !pointCloudBusy;
+  const liveCloud = pointCloudBusy ? pointCloudGeneration.cloud : null;
+  const sceneModelUrl = pointCloudBusy ? null : activeKind === 'model' ? activeModel?.modelUrl ?? null : activeKind === null ? pointCloudGeneration.modelUrl : null;
+  const sceneConceptUrl = activeKind === 'concept' ? activeConcept?.imageDataUrl ?? null : null;
+  const activeModelTint = activeModel ? concepts.find((item) => item.imageDataUrl === activeModel.conceptImageDataUrl)?.tint ?? activeModel.tint : null;
+  const modelTint = activeModelTint ?? activeConcept?.tint ?? '#d5b57c';
+  const hudStatus = pointCloudGeneration.status === 'idle' && activeModel ? 'completed' : pointCloudGeneration.status;
+  const hudModelUrl = pointCloudBusy ? null : activeKind === 'model' ? activeModel?.modelUrl ?? null : pointCloudGeneration.status === 'completed' ? pointCloudGeneration.modelUrl : null;
 
-  const examplePrompts = [
-    '一枚漂浮的星河罗盘，黄铜与蓝色水晶制成',
-    '一株长着月亮花朵的微型奇幻盆栽',
-    '一只由琥珀和齿轮构成的时间守护兽',
-  ];
+  const submitConcept = () => {
+    const description = prompt.trim();
+    if (!description || pointCloudBusy) return;
+    submittedPromptRef.current = description;
+    pointCloudGeneration.reset();
+    void textToImage.generate(description);
+  };
+
+  const buildModel = () => {
+    const concept = activeConcept ?? activeConceptForModel;
+    if (!concept) return;
+    pendingConceptRef.current = concept;
+    setPrintedPoints(0);
+    setAppliedVersion(0);
+    void pointCloudGeneration.startFromGeneratedImage(concept.imageDataUrl);
+  };
+
+  const selectConcept = (record: ConceptRecord) => {
+    setActiveKind('concept');
+    setActiveId(record.id);
+    setPrompt(record.prompt);
+    setGalleryTab('images');
+  };
+
+  const selectModel = (record: ModelRecord) => {
+    setActiveKind('model');
+    setActiveId(record.id);
+    setPrompt(record.prompt);
+    setGalleryTab('models');
+  };
 
   return (
     <main className="fusion-app">
       <Suspense fallback={<div className="scene-loading" role="status">正在唤醒星界…</div>}>
         <GenerationViewport
-          status={pointCloudGeneration.status}
+          status={hudStatus}
           stage={pointCloudGeneration.stage}
           taskId={pointCloudGeneration.taskId}
           startedAt={pointCloudGeneration.startedAt}
           finishedAt={pointCloudGeneration.finishedAt}
           completedSteps={pointCloudGeneration.completedSteps}
           totalSteps={pointCloudGeneration.totalSteps}
-          cloud={pointCloudGeneration.cloud}
-          modelUrl={pointCloudGeneration.modelUrl}
+          cloud={liveCloud}
+          modelUrl={hudModelUrl ?? sceneModelUrl}
+          conceptImageDataUrl={sceneConceptUrl}
           modelTint={modelTint}
           modelLoading={pointCloudGeneration.modelLoading}
           error={pointCloudGeneration.error}
@@ -104,71 +205,44 @@ export function FusionPage() {
         </div>
       </header>
 
-      <div className="creation-panel" ref={actionRef}>
-        <div className="creation-panel-heading">
-          <span className="creation-step">01</span>
-          <div><strong>从一句灵感开始</strong><span>Describe your creation</span></div>
-          <Sparkles size={17} aria-hidden="true" />
-        </div>
-        <label className="prompt-label" htmlFor="creation-prompt">描述你想创造的模型</label>
-        <textarea
-          id="creation-prompt"
-          className="prompt-input"
+      <GenerationGallery
+        concepts={concepts}
+        models={models}
+        tab={galleryTab}
+        activeKind={activeKind}
+        activeId={activeId}
+        onTabChange={setGalleryTab}
+        onSelectConcept={selectConcept}
+        onSelectModel={selectModel}
+      />
+
+      <form
+        className="creation-composer"
+        onSubmit={(event) => { event.preventDefault(); submitConcept(); }}
+      >
+        <span className="composer-icon"><WandSparkles size={17} /></span>
+        <input
+          ref={inputRef}
+          className="composer-input"
           value={prompt}
-          onChange={(event) => {
-            setPrompt(event.target.value.slice(0, 800));
-            if (textToImage.conceptImage) {
-              textToImage.reset();
-              pointCloudGeneration.reset();
-            }
-          }}
-          placeholder="例如：一枚由星云水晶打造、悬浮在空中的古老罗盘……"
+          onChange={(event) => setPrompt(event.target.value.slice(0, 800))}
+          placeholder="描述你想创造的模型，例如：一枚漂浮的星河罗盘……"
           maxLength={800}
-          rows={2}
           disabled={textToImage.status === 'generating' || pointCloudBusy}
+          aria-label="描述你想创造的模型"
         />
-        {!textToImage.conceptImage && (
-          <div className="prompt-suggestions" aria-label="灵感示例">
-            {examplePrompts.map((example) => (
-              <button key={example} type="button" className="prompt-chip" onClick={() => setPrompt(example)} disabled={textToImage.status === 'generating' || pointCloudBusy}>{example}</button>
-            ))}
-          </div>
+        <button type="submit" className="composer-submit" disabled={!prompt.trim() || textToImage.status === 'generating' || pointCloudBusy}>
+          {textToImage.status === 'generating' ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={15} />}
+          {textToImage.status === 'generating' ? '绘制中' : '生成概念图'}
+        </button>
+        {canGenerate3d && (
+          <button type="button" className="composer-3d" onClick={buildModel}>
+            {pointCloudGeneration.status === 'failed' ? <RefreshCw size={15} /> : <Box size={15} />}
+            {pointCloudGeneration.status === 'failed' ? '重试 3D' : '生成 3D'}
+          </button>
         )}
-
-        {textToImage.conceptImage && (
-          <div className="concept-preview">
-            <img src={textToImage.conceptImage.imageDataUrl} alt={`AI 生成的概念图：${prompt}`} />
-            <div className="concept-preview-copy">
-              <span className="concept-preview-kicker"><i /> CONCEPT IMAGE READY</span>
-              <p>{textToImage.conceptImage.revisedPrompt}</p>
-              <small>由 {textToImage.conceptImage.imageModel} 生成</small>
-            </div>
-          </div>
-        )}
-
-        {textToImage.error && <p className="generation-error" role="alert">{textToImage.error}</p>}
-
-        <div className="creation-panel-actions">
-          <span className="prompt-counter">{prompt.length}/800 · 不需要上传文件</span>
-          {textToImage.conceptImage ? (
-            <div className="concept-actions">
-              <button type="button" className="regenerate-button" onClick={generateConceptImage} disabled={!prompt.trim() || textToImage.status === 'generating' || pointCloudBusy}>
-                {textToImage.status === 'generating' ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} 重绘
-              </button>
-              <button type="button" className="create-model-button" onClick={buildThreeDimensionalModel} disabled={pointCloudBusy}>
-                {pointCloudBusy ? <LoaderCircle size={16} className="spin" /> : <Box size={16} />}
-                {pointCloudBusy ? '正在生成' : pointCloudGeneration.modelUrl ? '重新生成 3D' : '生成 3D 模型'} <ArrowRight size={15} />
-              </button>
-            </div>
-          ) : (
-            <button type="button" className="create-model-button" onClick={generateConceptImage} disabled={!prompt.trim() || textToImage.status === 'generating' || pointCloudBusy}>
-              {textToImage.status === 'generating' ? <LoaderCircle size={16} className="spin" /> : <WandSparkles size={16} />}
-              {textToImage.status === 'generating' ? '正在绘制概念图…' : '生成概念图'} <ArrowRight size={15} />
-            </button>
-          )}
-        </div>
-        <div className="drag-hint"><span className="hint-rule" /><Mouse size={18} strokeWidth={1.5} /><span>拖动旋转 · 滚轮缩放</span><span className="hint-rule" /></div>
-      </div>
+      </form>
+      {textToImage.error && <p className="composer-error" role="alert">{textToImage.error}</p>}
 
       <div className="utility-buttons">
         <button type="button" aria-label="切换音效" className="utility-button"><Volume2 size={17} /></button>

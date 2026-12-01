@@ -14,6 +14,7 @@ export interface GenerationViewportProps {
   totalSteps: number;
   cloud: RealtimePointCloud | null;
   modelUrl: string | null;
+  conceptImageDataUrl: string | null;
   modelTint: string;
   modelLoading: boolean;
   error: string | null;
@@ -47,6 +48,7 @@ export function GenerationViewport(props: GenerationViewportProps) {
         <ViewportScene
           cloud={props.cloud}
           modelUrl={props.modelUrl}
+          conceptImageDataUrl={props.conceptImageDataUrl}
           modelTint={props.modelTint}
           printing={printing}
           reset={reset}
