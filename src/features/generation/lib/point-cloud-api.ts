@@ -29,15 +29,3 @@ export const getPointCloudPreview = async (taskId: string, version: number, sign
   if (!response.ok) throw new Error('无法恢复点云预览');
   return response.json() as Promise<PointCloudData>;
 };
-
-export const loadBundledDemoImage = async (): Promise<string> => {
-  const response = await fetch('/point-cloud-demo.png');
-  if (!response.ok) throw new Error('点云演示图片加载失败');
-  const image = await response.blob();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('演示图片读取失败'));
-    reader.onerror = () => reject(new Error('演示图片读取失败'));
-    reader.readAsDataURL(image);
-  });
-};

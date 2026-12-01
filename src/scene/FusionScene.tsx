@@ -1,5 +1,5 @@
 import { Canvas } from '@react-three/fiber'
-import { Float, OrbitControls, Sparkles } from '@react-three/drei'
+import { Float, OrbitControls, Sparkles, useTexture } from '@react-three/drei'
 import { Suspense, useMemo } from 'react'
 import * as THREE from 'three'
 import type { ItemKind } from '../features/fusion/fusion-store'
@@ -10,6 +10,7 @@ interface FusionSceneProps {
   leftItem: ItemKind
   rightItem: ItemKind
   isFusing: boolean
+  conceptImageDataUrl: string | null
   pointCloud: RealtimePointCloud | null
   onPointCloudApplied: (version: number) => void
   onPointCloudProgress: (count: number) => void
@@ -223,10 +224,50 @@ function FloatingRock({
   )
 }
 
+function CreationOrb() {
+  return (
+    <Float speed={0.8} rotationIntensity={0.12} floatIntensity={0.15}>
+      <group position={[0, 1.75, -0.1]}>
+        <mesh>
+          <icosahedronGeometry args={[0.48, 1]} />
+          <meshStandardMaterial color="#3eaaa7" emissive="#1a777a" emissiveIntensity={0.65} wireframe transparent opacity={0.68} />
+        </mesh>
+        <mesh rotation={[Math.PI / 2, 0.25, 0]}>
+          <torusGeometry args={[0.7, 0.012, 8, 80]} />
+          <meshBasicMaterial color="#87ebdd" transparent opacity={0.72} />
+        </mesh>
+        <mesh rotation={[0.25, 0, Math.PI / 2]}>
+          <torusGeometry args={[0.86, 0.008, 8, 80]} />
+          <meshBasicMaterial color="#edc981" transparent opacity={0.5} />
+        </mesh>
+        <pointLight color="#51d7d1" intensity={1.7} distance={3} />
+      </group>
+    </Float>
+  )
+}
+
+function ConceptImagePreview({ imageDataUrl }: { imageDataUrl: string }) {
+  const texture = useTexture(imageDataUrl)
+  return (
+    <group position={[0, 1.75, -0.1]}>
+      <mesh>
+        <planeGeometry args={[1.7, 1.7]} />
+        <meshBasicMaterial map={texture} toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0, -0.035]}>
+        <planeGeometry args={[1.78, 1.78]} />
+        <meshBasicMaterial color="#5dd8cb" transparent opacity={0.12} />
+      </mesh>
+      <pointLight position={[0, 0, 0.4]} color="#79e2d5" intensity={0.8} distance={3} />
+    </group>
+  )
+}
+
 function SceneContents({
   leftItem,
   rightItem,
   isFusing,
+  conceptImageDataUrl,
   pointCloud,
   onPointCloudApplied,
   onPointCloudProgress,
@@ -270,18 +311,18 @@ function SceneContents({
         <group position={[-3.25, 0.42, 0]} scale={0.9}>
           {leftItem === 'clock' ? (
             <AlarmClock onClick={() => onSelect('left', 'sapling')} />
-          ) : (
+          ) : leftItem === 'sapling' ? (
             <Sapling onClick={() => onSelect('left', 'clock')} />
-          )}
+          ) : null}
         </group>
       </Float>
       <Float speed={0.8} rotationIntensity={0.04} floatIntensity={0.14}>
         <group position={[3.25, 0.05, 0]} scale={0.68}>
           {rightItem === 'sapling' ? (
             <Sapling onClick={() => onSelect('right', 'clock')} />
-          ) : (
+          ) : rightItem === 'clock' ? (
             <AlarmClock onClick={() => onSelect('right', 'sapling')} />
-          )}
+          ) : null}
         </group>
       </Float>
       {pointCloud ? (
@@ -294,12 +335,10 @@ function SceneContents({
             onProgress={onPointCloudProgress}
           />
         </group>
+      ) : conceptImageDataUrl ? (
+        <ConceptImagePreview imageDataUrl={conceptImageDataUrl} />
       ) : (
-        <Float speed={1.05} rotationIntensity={0.03} floatIntensity={0.12}>
-          <group position={[0, 1.75, -0.1]} scale={1.26}>
-            <Sapling onClick={() => undefined} mature />
-          </group>
-        </Float>
+        <CreationOrb />
       )}
       <FloatingRock position={[-5.5, 0.7, -1.4]} scale={1.2} />
       <FloatingRock position={[5.3, -0.2, -1.8]} scale={0.85} />

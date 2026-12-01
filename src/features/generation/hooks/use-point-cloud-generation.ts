@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPointCloudTask, getPointCloudPreview, loadBundledDemoImage } from '../lib/point-cloud-api';
+import { createPointCloudTask, getPointCloudPreview } from '../lib/point-cloud-api';
 import type { PointCloudData } from '../lib/point-cloud-api';
 
 export interface RealtimePointCloud {
@@ -68,15 +68,14 @@ export function usePointCloudGeneration() {
     }
   }, []);
 
-  const startDemo = useCallback(async () => {
-    setState((previous) => ({ ...previous, status: 'submitting', error: null }));
-    try {
-      const generatedImageDataUrl = await loadBundledDemoImage();
-      await startFromGeneratedImage(generatedImageDataUrl);
-    } catch (error) {
-      setState((previous) => ({ ...previous, status: 'failed', error: error instanceof Error ? error.message : '无法加载点云演示输入' }));
-    }
-  }, [startFromGeneratedImage]);
+  const reset = useCallback(() => {
+    terminalRef.current = true;
+    abortRef.current?.abort();
+    socketRef.current?.close(1000, 'point-cloud view reset');
+    if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = null;
+    setState(initialState);
+  }, []);
 
   useEffect(() => {
     const taskId = state.taskId;
@@ -178,5 +177,5 @@ export function usePointCloudGeneration() {
     };
   }, [state.taskId]);
 
-  return { ...state, startDemo, startFromGeneratedImage };
+  return { ...state, reset, startFromGeneratedImage };
 }
