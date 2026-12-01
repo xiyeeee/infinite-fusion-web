@@ -8,7 +8,6 @@ import { extractImageTint } from '../generation/lib/image-color';
 import { conceptImageUrl, fetchTaskResult, listGenerationTasks } from '../generation/lib/point-cloud-api';
 import { clearSession, getSessionUser } from '../auth/session';
 import { GenerationGallery } from '../generation/components/generation-gallery';
-import { GenerationHud } from '../generation/components/generation-hud';
 import type { ConceptRecord, ModelRecord } from '../generation/components/generation-gallery';
 
 const GenerationViewport = lazy(() =>
@@ -25,8 +24,8 @@ export function FusionPage() {
   const pointCloudGeneration = usePointCloudGeneration();
   const startFromGeneratedImage = pointCloudGeneration.startFromGeneratedImage;
   const textToImage = useTextToImageAgent();
-  const [printedPoints, setPrintedPoints] = useState(0);
-  const [appliedVersion, setAppliedVersion] = useState(0);
+  const [, setPrintedPoints] = useState(0);
+  const [, setAppliedVersion] = useState(0);
   const [concepts, setConcepts] = useState<ConceptRecord[]>([]);
   const [models, setModels] = useState<ModelRecord[]>([]);
   const [activeKind, setActiveKind] = useState<'concept' | 'model' | null>(null);
@@ -172,54 +171,11 @@ export function FusionPage() {
   const canGenerate3d = Boolean(activeConceptForModel) && !pointCloudBusy && (!activeConceptModel || activeConceptModel.status === 'failed');
   const liveTaskId = pointCloudGeneration.taskId;
   const liveCloud = pointCloudBusy ? pointCloudGeneration.cloud : null;
-  const selectedIsLive = Boolean(activeModel && liveTaskId && activeModel.taskId === liveTaskId);
   const selectedCompleted = activeModel?.status === 'completed';
   const sceneModelUrl = selectedCompleted ? activeModel?.modelUrl ?? null : null;
   const showLiveCloud = pointCloudBusy && (!activeModel || activeModel.taskId === liveTaskId);
   const activeModelTint = activeModel ? concepts.find((item) => item.imageDataUrl === activeModel.conceptImageDataUrl)?.tint ?? activeModel.tint : null;
   const modelTint = activeModelTint ?? activeConcept?.tint ?? '#d5b57c';
-  const useLiveHud = (selectedIsLive && !selectedCompleted) || (!activeModel && pointCloudBusy);
-  const hudProps = useLiveHud
-    ? {
-        status: pointCloudGeneration.status,
-        stage: pointCloudGeneration.stage,
-        taskId: liveTaskId,
-        startedAt: pointCloudGeneration.startedAt,
-        finishedAt: pointCloudGeneration.finishedAt,
-        completedSteps: pointCloudGeneration.completedSteps,
-        totalSteps: pointCloudGeneration.totalSteps,
-        cloud: showLiveCloud ? liveCloud : null,
-        modelUrl: pointCloudBusy ? null : pointCloudGeneration.modelUrl,
-        modelLoading: pointCloudGeneration.modelLoading,
-        error: pointCloudGeneration.error,
-      }
-    : selectedCompleted
-      ? {
-          status: 'completed' as const,
-          stage: 'completed',
-          taskId: activeModel?.taskId ?? null,
-          startedAt: null,
-          finishedAt: null,
-          completedSteps: 30,
-          totalSteps: 30,
-          cloud: null,
-          modelUrl: activeModel?.modelUrl ?? null,
-          modelLoading: false,
-          error: null,
-        }
-      : {
-          status: 'idle' as const,
-          stage: null,
-          taskId: null,
-          startedAt: null,
-          finishedAt: null,
-          completedSteps: 0,
-          totalSteps: 30,
-          cloud: null,
-          modelUrl: null,
-          modelLoading: false,
-          error: null,
-        };
 
   const submitConcept = () => {
     const description = prompt.trim();
@@ -309,16 +265,11 @@ export function FusionPage() {
         activeId={activeKind === 'model' ? activeId : null}
         liveTaskId={liveTaskId}
         liveStatus={pointCloudGeneration.status}
-        status={(
-          <GenerationHud
-            inline
-            name={activeModel?.prompt ?? pendingConceptRef.current?.prompt ?? ''}
-            {...hudProps}
-            printedPoints={printedPoints}
-            appliedVersion={appliedVersion}
-            sceneError={sceneError}
-          />
-        )}
+        liveStage={pointCloudGeneration.stage}
+        liveStartedAt={pointCloudGeneration.startedAt}
+        liveFinishedAt={pointCloudGeneration.finishedAt}
+        liveCompletedSteps={pointCloudGeneration.completedSteps}
+        liveTotalSteps={pointCloudGeneration.totalSteps}
         onSelectModel={(record) => { void selectModel(record); }}
       />
 
@@ -348,7 +299,9 @@ export function FusionPage() {
           </button>
         )}
       </form>
-      {textToImage.error && <p className="composer-error" role="alert">{textToImage.error}</p>}
+      {(textToImage.error || pointCloudGeneration.error || sceneError) && (
+        <p className="composer-error" role="alert">{textToImage.error ?? pointCloudGeneration.error ?? sceneError}</p>
+      )}
 
       {historyOpen && (
         <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryOpen(false); }}>
