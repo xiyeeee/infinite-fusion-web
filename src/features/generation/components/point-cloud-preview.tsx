@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, Group, Points, PointsMaterial, Vector3 } from 'three';
 import { matchPointCloud, POINT_CLOUD_MOVE_SECONDS } from '../lib/point-cloud-matching';
+import { PointCloudWorkers } from './point-cloud-workers';
 import type { CloudTransition } from '../lib/point-cloud-matching';
 import type { RealtimePointCloud } from '../hooks/use-point-cloud-generation';
 
@@ -56,6 +57,15 @@ export function PointCloudPreview({ cloud, visible, printing, onApplied, onProgr
   const layer = useRef<PointCloudLayer | null>(null);
   const normalization = useRef<{ center: Vector3; scale: number } | null>(null);
   const { invalidate } = useThree();
+  const [reducedMotion, setReducedMotion] = useState(false);
+
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReducedMotion(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   useEffect(() => {
     if (!root.current) return;
@@ -162,5 +172,10 @@ export function PointCloudPreview({ cloud, visible, printing, onApplied, onProgr
     if (current.transition || current.cursor < current.received) invalidate();
   });
 
-  return <group visible={visible}><group ref={root} /></group>;
+  return (
+    <group visible={visible}>
+      <group ref={root} />
+      {printing && !reducedMotion && <PointCloudWorkers layer={layer} visible={visible} />}
+    </group>
+  );
 }

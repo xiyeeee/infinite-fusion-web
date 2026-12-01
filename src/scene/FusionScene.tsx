@@ -1,7 +1,8 @@
 import { Canvas } from '@react-three/fiber'
-import { Float, OrbitControls, Sparkles, useGLTF, useTexture } from '@react-three/drei'
-import { Suspense, useEffect, useMemo } from 'react'
+import { Float, OrbitControls, Sparkles, useTexture } from '@react-three/drei'
+import { memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { ItemKind } from '../features/fusion/fusion-store'
 import { PointCloudPreview } from '../features/generation/components/point-cloud-preview'
 import type { RealtimePointCloud } from '../features/generation/hooks/use-point-cloud-generation'
@@ -248,52 +249,68 @@ function CreationOrb() {
   )
 }
 
-function GeneratedModel({ url, tint }: { url: string; tint: string }) {
-  const { scene } = useGLTF(url)
-  const prepared = useMemo(() => {
-    const clone = scene.clone(true)
-    const box = new THREE.Box3().setFromObject(clone)
-    const size = box.getSize(new THREE.Vector3())
-    const center = box.getCenter(new THREE.Vector3())
-    const maxDimension = Math.max(size.x, size.y, size.z) || 1
-    const scale = 2.4 / maxDimension
+function GeneratedModel({ url, tint, onReady }: { url: string; tint: string; onReady: () => void }) {
+  const [model, setModel] = useState<{ object: THREE.Group; scale: number } | null>(null)
 
-    clone.traverse((object) => {
-      const mesh = object as THREE.Mesh
-      if (!mesh.isMesh) return
-      if (!mesh.geometry.getAttribute('normal')) mesh.geometry.computeVertexNormals()
-      const applyMaterial = (material: THREE.Material) => {
-        const next = material.clone()
-        // 当前几何模型没有烘焙贴图，用概念图主色生成可辨认的预览材质。
-        if (next instanceof THREE.MeshStandardMaterial && !next.map) {
-          next.color.set(tint)
-          next.roughness = 0.55
-          next.metalness = 0.12
-        }
-        return next
+  useEffect(() => {
+    let disposed = false
+    let prepared: THREE.Group | null = null
+    const loader = new GLTFLoader()
+    loader.load(
+      url,
+      (gltf) => {
+        if (disposed) return
+        const clone = gltf.scene.clone(true)
+        const box = new THREE.Box3().setFromObject(clone)
+        const size = box.getSize(new THREE.Vector3())
+        const center = box.getCenter(new THREE.Vector3())
+        const maxDimension = Math.max(size.x, size.y, size.z) || 1
+        clone.traverse((object) => {
+          const mesh = object as THREE.Mesh
+          if (!mesh.isMesh) return
+          if (!mesh.geometry.getAttribute('normal')) mesh.geometry.computeVertexNormals()
+          const applyMaterial = (material: THREE.Material) => {
+            const next = material.clone()
+            // 当前几何模型没有烘焙贴图，用概念图主色生成可辨认的预览材质。
+            if (next instanceof THREE.MeshStandardMaterial && !next.map) {
+              next.color.set(tint)
+              next.roughness = 0.55
+              next.metalness = 0.12
+            }
+            return next
+          }
+          mesh.material = Array.isArray(mesh.material)
+            ? mesh.material.map(applyMaterial)
+            : applyMaterial(mesh.material)
+        })
+        clone.position.copy(center).negate()
+        prepared = clone
+        setModel({ object: clone, scale: 2.4 / maxDimension })
+        onReady()
+      },
+      undefined,
+      () => {
+        if (!disposed) setModel(null)
+      },
+    )
+    return () => {
+      disposed = true
+      if (prepared) {
+        prepared.traverse((object) => {
+          const mesh = object as THREE.Mesh
+          if (!mesh.isMesh) return
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+          materials.forEach((material) => material.dispose())
+        })
       }
-      mesh.material = Array.isArray(mesh.material)
-        ? mesh.material.map(applyMaterial)
-        : applyMaterial(mesh.material)
-    })
+    }
+  }, [url, tint, onReady])
 
-    clone.position.copy(center).negate()
-    return { clone, scale }
-  }, [scene, tint])
-
-  useEffect(() => () => {
-    prepared.clone.traverse((object) => {
-      const mesh = object as THREE.Mesh
-      if (!mesh.isMesh) return
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      materials.forEach((material) => material.dispose())
-    })
-  }, [prepared])
-
+  if (!model) return null
   return (
     <Float speed={0.8} rotationIntensity={0.06} floatIntensity={0.15}>
-      <group position={[0, 1.75, -0.1]} scale={prepared.scale}>
-        <primitive object={prepared.clone} />
+      <group position={[0, 1.75, -0.1]} scale={model.scale}>
+        <primitive object={model.object} />
       </group>
     </Float>
   )
@@ -328,6 +345,13 @@ function SceneContents({
   onPointCloudProgress,
   onSelect,
 }: FusionSceneProps) {
+  const [modelReady, setModelReady] = useState(false)
+  const handleModelReady = useCallback(() => setModelReady(true), [])
+
+  useEffect(() => {
+    setModelReady(false)
+  }, [modelUrl])
+
   return (
     <>
       <color attach="background" args={['#080d1d']} />
@@ -381,19 +405,25 @@ function SceneContents({
         </group>
       </Float>
       {modelUrl ? (
-        <Suspense fallback={pointCloud ? (
-          <group position={[0, 1.75, -0.1]}>
-            <PointCloudPreview
-              cloud={pointCloud}
-              visible
-              printing={isFusing}
-              onApplied={onPointCloudApplied}
-              onProgress={onPointCloudProgress}
-            />
-          </group>
-        ) : null}>
-          <GeneratedModel url={modelUrl} tint={modelTint} />
-        </Suspense>
+        <>
+          {!modelReady && pointCloud && (
+            <group position={[0, 1.75, -0.1]}>
+              <PointCloudPreview
+                cloud={pointCloud}
+                visible
+                printing={isFusing}
+                onApplied={onPointCloudApplied}
+                onProgress={onPointCloudProgress}
+              />
+            </group>
+          )}
+          {!modelReady && !pointCloud && conceptImageDataUrl && (
+            <ConceptImagePreview imageDataUrl={conceptImageDataUrl} />
+          )}
+          <Suspense fallback={null}>
+            <GeneratedModel url={modelUrl} tint={modelTint} onReady={handleModelReady} />
+          </Suspense>
+        </>
       ) : pointCloud ? (
         <group position={[0, 1.75, -0.1]}>
           <PointCloudPreview
@@ -428,11 +458,24 @@ function SceneContents({
   )
 }
 
-export function FusionScene(props: FusionSceneProps) {
+function usePageVisible() {
+  const [visible, setVisible] = useState(true)
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden)
+    update()
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
+  return visible
+}
+
+export const FusionScene = memo(function FusionScene(props: FusionSceneProps) {
+  const visible = usePageVisible()
   return (
     <Canvas
       camera={{ position: [0, 3.6, 11.8], fov: 38 }}
-      dpr={[1, 1.6]}
+      dpr={[1, 1.5]}
+      frameloop={visible ? 'always' : 'never'}
       gl={{
         antialias: true,
         alpha: false,
@@ -448,4 +491,4 @@ export function FusionScene(props: FusionSceneProps) {
       </Suspense>
     </Canvas>
   )
-}
+})

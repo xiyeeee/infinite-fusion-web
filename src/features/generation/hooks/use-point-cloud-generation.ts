@@ -15,6 +15,9 @@ export type PointCloudTaskStatus = 'idle' | 'submitting' | 'queued' | 'running' 
 interface PointCloudGenerationState {
   taskId: string | null;
   status: PointCloudTaskStatus;
+  stage: string | null;
+  startedAt: number | null;
+  finishedAt: number | null;
   completedSteps: number;
   totalSteps: number;
   cloud: RealtimePointCloud | null;
@@ -26,6 +29,9 @@ interface PointCloudGenerationState {
 const initialState: PointCloudGenerationState = {
   taskId: null,
   status: 'idle',
+  stage: null,
+  startedAt: null,
+  finishedAt: null,
   completedSteps: 0,
   totalSteps: 30,
   cloud: null,
@@ -74,16 +80,16 @@ export function usePointCloudGeneration() {
     abortRef.current = new AbortController();
     socketRef.current?.close(1000, 'new task');
     replaceModelUrl(null);
-    setState({ ...initialState, status: 'submitting' });
+    setState({ ...initialState, status: 'submitting', stage: 'submitting', startedAt: Date.now() });
     terminalRef.current = false;
     try {
       const created = await createPointCloudTask(generatedImageDataUrl, abortRef.current.signal);
       sequenceRef.current = -1;
       retryCountRef.current = 0;
-      setState((previous) => ({ ...previous, taskId: created.taskId, status: 'queued', error: null }));
+      setState((previous) => ({ ...previous, taskId: created.taskId, status: 'queued', stage: 'queued', error: null }));
     } catch (error) {
       if (abortRef.current.signal.aborted) return;
-      setState((previous) => ({ ...previous, status: 'failed', error: error instanceof Error ? error.message : '无法启动模型推理' }));
+      setState((previous) => ({ ...previous, status: 'failed', stage: 'failed', finishedAt: Date.now(), error: error instanceof Error ? error.message : '无法启动模型推理' }));
     }
   }, []);
 
@@ -117,7 +123,7 @@ export function usePointCloudGeneration() {
           return;
         }
         replaceModelUrl(url);
-        setState((current) => ({ ...current, status: 'completed', modelLoading: false }));
+        setState((current) => ({ ...current, status: 'completed', stage: 'completed', modelLoading: false, finishedAt: current.finishedAt ?? Date.now() }));
       } catch (error) {
         if (!disposed && !resultController.signal.aborted) {
           setState((current) => ({ ...current, modelLoading: false, error: error instanceof Error ? error.message : '3D 模型读取失败' }));
@@ -169,31 +175,35 @@ export function usePointCloudGeneration() {
               setState((current) => ({
                 ...current,
                 status,
+                stage: typeof envelope.stage === 'string' ? envelope.stage : current.stage,
                 completedSteps: typeof envelope.completedSteps === 'number' ? envelope.completedSteps : current.completedSteps,
                 totalSteps: typeof envelope.totalSteps === 'number' ? envelope.totalSteps : current.totalSteps,
+                finishedAt: status === 'completed' || status === 'failed' ? (current.finishedAt ?? Date.now()) : current.finishedAt,
               }));
             }
             const preview = payload.latestPreview;
             if (preview && typeof preview === 'object' && 'version' in preview && typeof preview.version === 'number') void loadPreview(preview.version);
           } else if (envelope.type === 'sampling_step' && typeof envelope.completedSteps === 'number' && typeof envelope.totalSteps === 'number') {
-            setState((current) => ({ ...current, status: 'running', completedSteps: envelope.completedSteps as number, totalSteps: envelope.totalSteps as number }));
+            setState((current) => ({ ...current, status: 'running', stage: typeof envelope.stage === 'string' ? envelope.stage : 'sampling', completedSteps: envelope.completedSteps as number, totalSteps: envelope.totalSteps as number }));
           } else if (envelope.type === 'preview_ready' && typeof envelope.previewVersion === 'number' && envelope.payload && typeof envelope.payload === 'object') {
             const payload = envelope.payload as Record<string, unknown>;
             if (Array.isArray(payload.positions) && typeof payload.pointCount === 'number' && typeof payload.sourceStep === 'number') {
               const cloud = parsePointCloud({ taskId, previewVersion: envelope.previewVersion, sourceStep: payload.sourceStep, pointCount: payload.pointCount, positions: payload.positions as number[][] });
-              setState((current) => ({ ...current, status: 'running', cloud, error: null }));
+              setState((current) => ({ ...current, status: 'running', stage: 'sampling', cloud, error: null }));
             }
           } else if (envelope.type === 'task_completed') {
             terminalRef.current = true;
             void loadResult();
-            setState((current) => ({ ...current, status: 'completed' }));
+            setState((current) => ({ ...current, status: 'completed', stage: 'completed', finishedAt: current.finishedAt ?? Date.now() }));
           } else if (envelope.type === 'task_failed') {
             terminalRef.current = true;
             const payload = envelope.payload && typeof envelope.payload === 'object' ? envelope.payload as Record<string, unknown> : {};
-            setState((current) => ({ ...current, status: 'failed', error: typeof payload.message === 'string' ? payload.message : '3D 模型推理失败' }));
+            setState((current) => ({ ...current, status: 'failed', stage: 'failed', finishedAt: current.finishedAt ?? Date.now(), error: typeof payload.message === 'string' ? payload.message : '3D 模型推理失败' }));
+          } else if ((envelope.type === 'finalizing' || envelope.type === 'result_saving') && typeof envelope.stage === 'string') {
+            setState((current) => ({ ...current, stage: envelope.stage as string }));
           } else if (envelope.type === 'error') {
             terminalRef.current = true;
-            setState((current) => ({ ...current, status: 'failed', error: typeof envelope.message === 'string' ? envelope.message : '实时推理连接失败' }));
+            setState((current) => ({ ...current, status: 'failed', stage: 'failed', finishedAt: current.finishedAt ?? Date.now(), error: typeof envelope.message === 'string' ? envelope.message : '实时推理连接失败' }));
           }
         } catch (error) {
           setState((current) => ({ ...current, error: error instanceof Error ? error.message : '实时消息无效' }));
@@ -203,7 +213,7 @@ export function usePointCloudGeneration() {
         if (disposed || terminalRef.current) return;
         setState((current) => current.status === 'completed' || current.status === 'failed' ? current : { ...current, status: 'reconnecting' });
         if (retryCountRef.current >= 8) {
-          setState((current) => ({ ...current, status: 'failed', error: '实时连接中断次数过多，可重新启动点云生成' }));
+          setState((current) => ({ ...current, status: 'failed', stage: 'failed', finishedAt: current.finishedAt ?? Date.now(), error: '实时连接中断次数过多，可重新启动点云生成' }));
           return;
         }
         const delay = Math.min(1000 * 2 ** retryCountRef.current, 15000);
