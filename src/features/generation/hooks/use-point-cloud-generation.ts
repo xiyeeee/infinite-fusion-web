@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPointCloudTask, fetchTaskResult, getPointCloudPreview } from '../lib/point-cloud-api';
+import { createFusionTask, createPointCloudTask, fetchTaskResult, getPointCloudPreview } from '../lib/point-cloud-api';
 import { getToken } from '../../auth/session';
 import type { PointCloudData } from '../lib/point-cloud-api';
 
@@ -93,6 +93,26 @@ export function usePointCloudGeneration() {
       setState((previous) => ({ ...previous, status: 'failed', stage: 'failed', finishedAt: Date.now(), error: error instanceof Error ? error.message : '无法启动模型推理' }));
     }
   }, []);
+
+  const startFusion = useCallback(async (taskIds: string[]): Promise<{ taskId: string; prompt: string } | null> => {
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
+    socketRef.current?.close(1000, 'new fusion task');
+    replaceModelUrl(null);
+    setState({ ...initialState, status: 'submitting', stage: 'submitting', startedAt: Date.now() });
+    terminalRef.current = false;
+    try {
+      const created = await createFusionTask(taskIds, abortRef.current.signal);
+      sequenceRef.current = -1;
+      retryCountRef.current = 0;
+      setState((previous) => ({ ...previous, taskId: created.taskId, status: 'queued', stage: 'queued', error: null }));
+      return { taskId: created.taskId, prompt: created.prompt };
+    } catch (error) {
+      if (abortRef.current.signal.aborted) return null;
+      setState((previous) => ({ ...previous, status: 'failed', stage: 'failed', finishedAt: Date.now(), error: error instanceof Error ? error.message : '无法启动融合' }));
+      return null;
+    }
+  }, [replaceModelUrl]);
 
   const reset = useCallback(() => {
     terminalRef.current = true;
@@ -235,5 +255,5 @@ export function usePointCloudGeneration() {
     };
   }, [state.taskId, replaceModelUrl]);
 
-  return { ...state, reset, startFromGeneratedImage };
+  return { ...state, reset, startFromGeneratedImage, startFusion };
 }

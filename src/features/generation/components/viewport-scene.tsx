@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { AnimationMixer, Box3, BufferGeometry, Float32BufferAttribute, Line, Material, Mesh, MeshStandardMaterial, PerspectiveCamera, Points, Texture, Vector3 } from 'three';
 import type { Object3D } from 'three';
@@ -8,10 +8,17 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointCloudPreview } from './point-cloud-preview';
 import type { RealtimePointCloud } from '../hooks/use-point-cloud-generation';
 
+export interface FusionSceneModel {
+  id: string;
+  url: string;
+  tint: string;
+}
+
 export interface ViewportSceneProps {
   cloud: RealtimePointCloud | null;
   modelUrl: string | null;
   modelTint: string;
+  fusionModels: FusionSceneModel[];
   printing: boolean;
   onModelError: () => void;
   onPointCloudApplied: (version: number) => void;
@@ -36,13 +43,13 @@ const disposeModel = (root: Object3D) => {
   textures.forEach((texture) => texture.dispose());
 };
 
-const normalizeModel = (scene: Object3D) => {
+const normalizeModel = (scene: Object3D, scaleTarget: number) => {
   scene.updateMatrixWorld(true);
   const bounds = new Box3().setFromObject(scene);
   const size = bounds.getSize(new Vector3());
   const extent = Math.max(size.x, size.y, size.z);
   if (!Number.isFinite(extent) || extent <= 0) throw new Error('模型不包含可预览的几何体');
-  return { center: bounds.getCenter(new Vector3()).multiplyScalar(-1), scale: 3.4 / extent };
+  return { center: bounds.getCenter(new Vector3()).multiplyScalar(-1), scale: scaleTarget / extent };
 };
 
 const applyPreviewMaterial = (scene: Object3D, tint: string) => {
@@ -63,7 +70,13 @@ const applyPreviewMaterial = (scene: Object3D, tint: string) => {
   });
 };
 
-function LoadedModel({ url, tint, onError }: { url: string; tint: string; onError: () => void }) {
+function LoadedModel({ url, tint, position = [0, 0, 0], scaleTarget = 3.4, onError }: {
+  url: string;
+  tint: string;
+  position?: [number, number, number];
+  scaleTarget?: number;
+  onError: () => void;
+}) {
   const [resource, setResource] = useState<{ gltf: GLTF; normalization: { center: Vector3; scale: number } } | null>(null);
   const mixer = useMemo(() => (resource ? new AnimationMixer(resource.gltf.scene) : null), [resource]);
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
@@ -80,7 +93,7 @@ function LoadedModel({ url, tint, onError }: { url: string; tint: string; onErro
         }
         try {
           applyPreviewMaterial(gltf.scene, tint);
-          const normalization = normalizeModel(gltf.scene);
+          const normalization = normalizeModel(gltf.scene, scaleTarget);
           loaded = gltf;
           setResource({ gltf, normalization });
         } catch {
@@ -95,7 +108,7 @@ function LoadedModel({ url, tint, onError }: { url: string; tint: string; onErro
       disposed = true;
       if (loaded) disposeModel(loaded.scene);
     };
-  }, [url, tint, onError]);
+  }, [url, tint, scaleTarget, onError]);
 
   useEffect(() => {
     if (!mixer || !resource) return;
@@ -110,10 +123,28 @@ function LoadedModel({ url, tint, onError }: { url: string; tint: string; onErro
 
   if (!resource) return null;
   return (
-    <group scale={resource.normalization.scale}>
+    <group position={position} scale={resource.normalization.scale}>
       <group position={resource.normalization.center}>
         <primitive object={resource.gltf.scene} />
       </group>
+    </group>
+  );
+}
+
+function FusionCluster({ models, onError }: { models: FusionSceneModel[]; onError: () => void }) {
+  const spacing = 2.6;
+  return (
+    <group>
+      {models.map((model, index) => (
+        <LoadedModel
+          key={model.id}
+          url={model.url}
+          tint={model.tint}
+          position={[(index - (models.length - 1) / 2) * spacing, 0, 0]}
+          scaleTarget={1.9}
+          onError={onError}
+        />
+      ))}
     </group>
   );
 }
@@ -182,11 +213,16 @@ function usePageVisible() {
   return visible;
 }
 
-function SceneContents({ cloud, modelUrl, modelTint, printing, onModelError, onPointCloudApplied, onPointCloudProgress }: ViewportSceneProps) {
+function SceneContents({ cloud, modelUrl, modelTint, fusionModels, printing, onModelError, onPointCloudApplied, onPointCloudProgress }: ViewportSceneProps) {
   const visible = usePageVisible();
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
   const [contextFailed, setContextFailed] = useState(false);
   useEffect(() => { setContextFailed(false); }, [modelUrl]);
+  const handleLoadError = useCallback(() => {
+    setContextFailed(true);
+    onModelError();
+  }, [onModelError]);
+  const showFusionCluster = !cloud && !modelUrl && fusionModels.length > 0;
 
   return (
     <Canvas
@@ -212,9 +248,12 @@ function SceneContents({ cloud, modelUrl, modelTint, printing, onModelError, onP
           />
         )}
         {!contextFailed && !cloud && modelUrl && (
-          <LoadedModel url={modelUrl} tint={modelTint} onError={() => { setContextFailed(true); onModelError(); }} />
+          <LoadedModel url={modelUrl} tint={modelTint} onError={handleLoadError} />
         )}
-        {!contextFailed && !cloud && !modelUrl && <WaitingCloud reducedMotion={reducedMotion} />}
+        {!contextFailed && showFusionCluster && (
+          <FusionCluster models={fusionModels} onError={handleLoadError} />
+        )}
+        {!contextFailed && !cloud && !modelUrl && fusionModels.length === 0 && <WaitingCloud reducedMotion={reducedMotion} />}
       </group>
       <gridHelper args={[30, 60, '#575b55', '#454943']} material-transparent material-opacity={0.35} position={[0, -1.35, 0]} />
       <SceneControls onFailure={() => setContextFailed(true)} />

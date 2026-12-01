@@ -7,6 +7,10 @@ export interface CreatePointCloudTaskResponse {
   eventsPath: string;
 }
 
+export interface CreateFusionTaskResponse extends CreatePointCloudTaskResponse {
+  prompt: string;
+}
+
 export interface PointCloudData {
   taskId: string;
   previewVersion: number;
@@ -33,6 +37,22 @@ export const createPointCloudTask = async (generatedImageDataUrl: string, prompt
   });
   if (!response.ok) throw new Error(await response.text() || '无法启动 3D 模型推理');
   return response.json() as Promise<CreatePointCloudTaskResponse>;
+};
+
+export const createFusionTask = async (taskIds: string[], signal?: AbortSignal): Promise<CreateFusionTaskResponse> => {
+  const response = await authFetch('/api/generation/fusions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ taskIds }),
+    signal,
+  });
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null) as { detail?: string; error?: { message?: string } } | null;
+    throw new Error(failure?.error?.message ?? failure?.detail ?? '无法启动融合');
+  }
+  const result = await response.json() as CreateFusionTaskResponse;
+  if (!result || typeof result.taskId !== 'string' || typeof result.prompt !== 'string') throw new Error('融合服务返回了无效任务');
+  return result;
 };
 
 export const listGenerationTasks = async (signal?: AbortSignal): Promise<GenerationTaskSummary[]> => {

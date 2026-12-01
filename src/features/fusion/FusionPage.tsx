@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { gsap } from 'gsap';
-import { ArrowRight, Box, History, LoaderCircle, RefreshCw, Sparkles, WandSparkles, X } from 'lucide-react';
+import { ArrowRight, Box, GitMerge, History, LoaderCircle, RefreshCw, Sparkles, WandSparkles, X } from 'lucide-react';
 import { useFusionStore } from './fusion-store';
 import { usePointCloudGeneration } from '../generation/hooks/use-point-cloud-generation';
 import { useTextToImageAgent } from '../generation/hooks/use-text-to-image-agent';
@@ -32,6 +32,9 @@ export function FusionPage() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [sceneError, setSceneError] = useState<string | null>(null);
   const [loadingModelId, setLoadingModelId] = useState<string | null>(null);
+  const [fusionItems, setFusionItems] = useState<ModelRecord[]>([]);
+  const [fusionError, setFusionError] = useState<string | null>(null);
+  const fusionSubmittingRef = useRef(false);
   const submittedPromptRef = useRef('');
   const previousConceptRef = useRef<unknown>(null);
   const pendingConceptRef = useRef<ConceptRecord | null>(null);
@@ -125,9 +128,8 @@ export function FusionPage() {
   useEffect(() => {
     const { taskId, modelUrl } = pointCloudGeneration;
     if (!taskId || !modelUrl || lastModelTaskRef.current === taskId) return;
-    const concept = pendingConceptRef.current;
-    if (!concept) return;
     lastModelTaskRef.current = taskId;
+    const concept = pendingConceptRef.current;
     let cancelled = false;
     void fetchTaskResult(taskId)
       .then((blob) => {
@@ -136,13 +138,14 @@ export function FusionPage() {
         ownedModelUrls.current.add(url);
         setModels((current) => {
           const existing = current.find((item) => item.taskId === taskId);
+          if (!existing && !concept) return current;
           const record: ModelRecord = {
             id: existing?.id ?? taskId,
             taskId,
             modelUrl: url,
-            prompt: existing?.prompt ?? concept.prompt,
-            conceptImageDataUrl: existing?.conceptImageDataUrl ?? concept.imageDataUrl,
-            tint: existing?.tint ?? concept.tint,
+            prompt: existing?.prompt ?? concept?.prompt ?? '',
+            conceptImageDataUrl: existing?.conceptImageDataUrl ?? concept?.imageDataUrl ?? '',
+            tint: existing?.tint ?? concept?.tint ?? '#d5b57c',
             status: 'completed',
             createdAt: existing?.createdAt ?? Date.now(),
           };
@@ -172,7 +175,9 @@ export function FusionPage() {
   const liveTaskId = pointCloudGeneration.taskId;
   const liveCloud = pointCloudBusy ? pointCloudGeneration.cloud : null;
   const selectedCompleted = activeModel?.status === 'completed';
-  const sceneModelUrl = selectedCompleted ? activeModel?.modelUrl ?? null : null;
+  const fusionActive = fusionItems.length > 0;
+  const sceneModelUrl = fusionActive ? null : selectedCompleted ? activeModel?.modelUrl ?? null : null;
+  const sceneFusionModels = fusionItems.flatMap((item) => item.modelUrl ? [{ id: item.id, url: item.modelUrl, tint: item.tint }] : []);
   const showLiveCloud = pointCloudBusy && (!activeModel || activeModel.taskId === liveTaskId);
   const activeModelTint = activeModel ? concepts.find((item) => item.imageDataUrl === activeModel.conceptImageDataUrl)?.tint ?? activeModel.tint : null;
   const modelTint = activeModelTint ?? activeConcept?.tint ?? '#d5b57c';
@@ -194,7 +199,86 @@ export function FusionPage() {
     void pointCloudGeneration.startFromGeneratedImage(concept.imageDataUrl, concept.prompt);
   };
 
+  const loadModelUrl = async (record: ModelRecord): Promise<string | null> => {
+    if (record.modelUrl) return record.modelUrl;
+    try {
+      const blob = await fetchTaskResult(record.taskId);
+      const url = URL.createObjectURL(blob);
+      ownedModelUrls.current.add(url);
+      setModels((current) => current.map((item) => (item.taskId === record.taskId ? { ...item, modelUrl: url } : item)));
+      return url;
+    } catch (cause) {
+      setSceneError(cause instanceof Error ? cause.message : '模型加载失败');
+      return null;
+    }
+  };
+
+  const addToFusion = async (record: ModelRecord) => {
+    if (record.status !== 'completed') return;
+    setFusionError(null);
+    if (fusionItems.some((item) => item.taskId === record.taskId)) return;
+    if (fusionItems.length >= 3) {
+      setFusionError('最多同时融合 3 个模型');
+      return;
+    }
+    if (loadingModelId) return;
+    setLoadingModelId(record.id);
+    const url = await loadModelUrl(record);
+    setLoadingModelId(null);
+    if (!url) return;
+    // 进入融合台后先结束当前实时任务，场景改为展示所选模型。
+    pointCloudGeneration.reset();
+    setFusionItems((current) => {
+      if (current.some((item) => item.taskId === record.taskId) || current.length >= 3) return current;
+      return [...current, { ...record, modelUrl: url }];
+    });
+    setActiveKind(null);
+    setActiveId(null);
+  };
+
+  const removeFromFusion = (taskId: string) => {
+    setFusionItems((current) => current.filter((item) => item.taskId !== taskId));
+  };
+
+  const clearFusion = () => {
+    setFusionItems([]);
+    setFusionError(null);
+  };
+
+  const runFusion = async () => {
+    if (fusionItems.length < 2 || pointCloudBusy || fusionSubmittingRef.current) return;
+    fusionSubmittingRef.current = true;
+    setFusionError(null);
+    // 融合任务由后端完成提示词与概念图，前端不再复用上一次单物体概念图。
+    pendingConceptRef.current = null;
+    const selected = fusionItems;
+    try {
+      const started = await pointCloudGeneration.startFusion(selected.map((item) => item.taskId));
+      if (!started) return;
+      const record: ModelRecord = {
+        id: started.taskId,
+        taskId: started.taskId,
+        modelUrl: null,
+        prompt: started.prompt,
+        conceptImageDataUrl: conceptImageUrl(started.taskId),
+        tint: '#d5b57c',
+        status: 'generating',
+        createdAt: Date.now(),
+      };
+      setModels((current) => [record, ...current.filter((item) => item.taskId !== record.taskId)].slice(0, 60));
+      setActiveKind('model');
+      setActiveId(record.id);
+      setFusionItems([]);
+      setPrompt(started.prompt);
+      setPrintedPoints(0);
+      setAppliedVersion(0);
+    } finally {
+      fusionSubmittingRef.current = false;
+    }
+  };
+
   const selectModel = async (record: ModelRecord) => {
+    if (fusionActive) clearFusion();
     setPrompt(record.prompt);
     if (record.taskId === liveTaskId || record.status !== 'completed' || record.modelUrl) {
       setActiveKind('model');
@@ -203,18 +287,12 @@ export function FusionPage() {
     }
     if (loadingModelId) return;
     setLoadingModelId(record.id);
-    try {
-      const blob = await fetchTaskResult(record.taskId);
-      const url = URL.createObjectURL(blob);
-      ownedModelUrls.current.add(url);
-      setModels((current) => current.map((item) => (item.id === record.id ? { ...item, modelUrl: url } : item)));
+    const url = await loadModelUrl(record);
+    if (url) {
       setActiveKind('model');
       setActiveId(record.id);
-    } catch (cause) {
-      setSceneError(cause instanceof Error ? cause.message : '模型加载失败');
-    } finally {
-      setLoadingModelId(null);
     }
+    setLoadingModelId(null);
   };
 
   const logout = () => {
@@ -229,6 +307,7 @@ export function FusionPage() {
           cloud={showLiveCloud ? liveCloud : null}
           modelUrl={sceneModelUrl}
           modelTint={modelTint}
+          fusionModels={sceneFusionModels}
           printing={pointCloudGeneration.status === 'running' || pointCloudGeneration.status === 'reconnecting'}
           onSceneError={setSceneError}
           onPointCloudApplied={setAppliedVersion}
@@ -270,37 +349,76 @@ export function FusionPage() {
         liveFinishedAt={pointCloudGeneration.finishedAt}
         liveCompletedSteps={pointCloudGeneration.completedSteps}
         liveTotalSteps={pointCloudGeneration.totalSteps}
+        fusionTaskIds={fusionItems.map((item) => item.taskId)}
         onSelectModel={(record) => { void selectModel(record); }}
+        onAddToFusion={(record) => { void addToFusion(record); }}
       />
 
-      <form
-        className="creation-composer"
-        onSubmit={(event) => { event.preventDefault(); submitConcept(); }}
-      >
-        <span className="composer-icon"><WandSparkles size={17} /></span>
-        <input
-          ref={inputRef}
-          className="composer-input"
-          value={prompt}
-          onChange={(event) => setPrompt(event.target.value.slice(0, 800))}
-          placeholder="描述你想创造的模型，例如：一枚漂浮的星河罗盘……"
-          maxLength={800}
-          disabled={textToImage.status === 'generating' || pointCloudBusy}
-          aria-label="描述你想创造的模型"
-        />
-        <button type="submit" className="composer-submit" disabled={!prompt.trim() || textToImage.status === 'generating' || pointCloudBusy}>
-          {textToImage.status === 'generating' ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={15} />}
-          {textToImage.status === 'generating' ? '绘制中' : '生成概念图'}
-        </button>
-        {canGenerate3d && (
-          <button type="button" className="composer-3d" onClick={buildModel}>
-            {pointCloudGeneration.status === 'failed' ? <RefreshCw size={15} /> : <Box size={15} />}
-            {pointCloudGeneration.status === 'failed' ? '重试 3D' : '生成 3D'}
+      {fusionActive ? (
+        <div className="fusion-composer" role="group" aria-label="融合台">
+          <div className="fusion-tray">
+            {fusionItems.map((item) => (
+              <div className="fusion-chip" key={item.id}>
+                <img src={item.conceptImageDataUrl} alt="" />
+                <span title={item.prompt}>{item.prompt}</span>
+                <button
+                  className="fusion-chip-remove"
+                  type="button"
+                  aria-label={`移出融合：${item.prompt}`}
+                  onClick={() => removeFromFusion(item.taskId)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+            <span className="fusion-count">{fusionItems.length}/3</span>
+          </div>
+          <div className="fusion-actions">
+            <span className="fusion-hint">
+              {fusionItems.length < 2 ? '再添加一件物品即可融合' : '融合后由 Agent 生成新描述与模型'}
+            </span>
+            <button
+              type="button"
+              className="fusion-submit"
+              onClick={() => { void runFusion(); }}
+              disabled={fusionItems.length < 2 || pointCloudBusy}
+            >
+              {pointCloudBusy ? <LoaderCircle size={15} className="spin" /> : <GitMerge size={15} />}
+              {pointCloudBusy ? '融合中' : '融合'}
+            </button>
+            <button type="button" className="fusion-cancel" onClick={clearFusion}>退出融合</button>
+          </div>
+        </div>
+      ) : (
+        <form
+          className="creation-composer"
+          onSubmit={(event) => { event.preventDefault(); submitConcept(); }}
+        >
+          <span className="composer-icon"><WandSparkles size={17} /></span>
+          <input
+            ref={inputRef}
+            className="composer-input"
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value.slice(0, 800))}
+            placeholder="描述你想创造的模型，例如：一枚漂浮的星河罗盘……"
+            maxLength={800}
+            disabled={textToImage.status === 'generating' || pointCloudBusy}
+            aria-label="描述你想创造的模型"
+          />
+          <button type="submit" className="composer-submit" disabled={!prompt.trim() || textToImage.status === 'generating' || pointCloudBusy}>
+            {textToImage.status === 'generating' ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={15} />}
+            {textToImage.status === 'generating' ? '绘制中' : '生成概念图'}
           </button>
-        )}
-      </form>
-      {(textToImage.error || pointCloudGeneration.error || sceneError) && (
-        <p className="composer-error" role="alert">{textToImage.error ?? pointCloudGeneration.error ?? sceneError}</p>
+          {canGenerate3d && (
+            <button type="button" className="composer-3d" onClick={buildModel}>
+              {pointCloudGeneration.status === 'failed' ? <RefreshCw size={15} /> : <Box size={15} />}
+              {pointCloudGeneration.status === 'failed' ? '重试 3D' : '生成 3D'}
+            </button>
+          )}
+        </form>
+      )}
+      {(fusionError || textToImage.error || pointCloudGeneration.error || sceneError) && (
+        <p className="composer-error" role="alert">{fusionError ?? textToImage.error ?? pointCloudGeneration.error ?? sceneError}</p>
       )}
 
       {historyOpen && (

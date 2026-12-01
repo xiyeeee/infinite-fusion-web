@@ -325,3 +325,33 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-
 }
 
 .generation-hud-name { display: block; overflow: hidden; margin-bottom: 7px; color: #efe0bf; font: 600 12px var(--serif); letter-spacing: .06em; white-space: nowrap; text-overflow: ellipsis; }
+
+.record-card--fusing { border-color: rgba(245, 204, 130, .75); box-shadow: 0 0 0 1px rgba(245, 204, 130, .28), 0 0 14px rgba(245, 190, 100, .18); }
+.record-card-fusing { position: absolute; z-index: 2; bottom: 4px; left: 4px; display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; border: 1px solid rgba(245, 204, 130, .5); border-radius: 4px; color: #ffe6b8; background: rgba(42, 30, 14, .82); font: 8px Inter, sans-serif; pointer-events: none; }
+
+.card-menu { position: fixed; z-index: 40; min-width: 168px; padding: 5px; border: 1px solid rgba(137, 228, 210, .35); border-radius: 9px; background: linear-gradient(150deg, rgba(16, 28, 44, .98), rgba(9, 15, 28, .98)); box-shadow: 0 14px 34px rgba(0, 0, 0, .5); }
+.card-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; color: #d7e7e1; background: transparent; font: 11px var(--serif); letter-spacing: .05em; text-align: left; text-decoration: none; cursor: pointer; }
+.card-menu-item:hover:not(:disabled) { color: #effff8; background: rgba(88, 191, 171, .14); }
+.card-menu-item:disabled { color: #7d8f98; cursor: not-allowed; }
+.card-menu-item svg { flex: 0 0 auto; color: #78e2d0; }
+.card-menu-item:disabled svg { color: #6c7b82; }
+
+.fusion-composer { position: absolute; z-index: 5; left: 50%; bottom: 24px; display: flex; flex-direction: column; gap: 9px; width: min(720px, calc(100vw - 40px)); padding: 10px 12px; border: 1px solid rgba(245, 204, 130, .5); border-radius: 14px; background: linear-gradient(150deg, rgba(28, 24, 18, .97), rgba(12, 16, 26, .96)); box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 12px 38px rgba(0,0,0,.4), 0 0 26px rgba(246, 193, 100, .1); transform: translateX(-50%); }
+.fusion-tray { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.fusion-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; max-width: 230px; padding: 4px 6px 4px 4px; border: 1px solid rgba(245, 204, 130, .32); border-radius: 8px; background: rgba(255, 226, 168, .05); }
+.fusion-chip img { width: 30px; height: 30px; border-radius: 5px; object-fit: cover; background: #0a1122; }
+.fusion-chip span { overflow: hidden; max-width: 150px; color: #e9dcc2; font: 10px var(--serif); letter-spacing: .02em; white-space: nowrap; text-overflow: ellipsis; }
+.fusion-chip-remove { display: grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 50%; color: #b7a98f; background: rgba(255,255,255,.05); cursor: pointer; }
+.fusion-chip-remove:hover { color: #fff0d2; background: rgba(255, 160, 120, .22); }
+.fusion-count { flex: 0 0 auto; margin-left: auto; padding-left: 4px; color: #9a8f78; font: 9px Inter, sans-serif; letter-spacing: .06em; }
+.fusion-actions { display: flex; align-items: center; gap: 9px; }
+.fusion-hint { flex: 1; min-width: 0; color: #9b9486; font: 10px var(--serif); letter-spacing: .04em; }
+.fusion-submit { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 16px; border: 1px solid rgba(245, 204, 130, .72); border-radius: 8px; color: #2b1d0c; background: linear-gradient(130deg, #f7d58f, #e3a94f); font: 600 12px var(--serif); letter-spacing: .08em; white-space: nowrap; cursor: pointer; transition: .18s ease; }
+.fusion-submit:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 0 18px rgba(246, 195, 104, .3); }
+.fusion-submit:disabled { cursor: wait; opacity: .5; }
+.fusion-cancel { min-height: 38px; padding: 0 11px; border: 1px solid rgba(170, 190, 202, .28); border-radius: 8px; color: #b9c8c6; background: rgba(255,255,255,.035); font: 11px var(--serif); white-space: nowrap; cursor: pointer; }
+.fusion-cancel:hover { border-color: rgba(255, 178, 120, .55); color: #ffe8cf; }
+@media (max-width: 850px) {
+  .fusion-composer { bottom: 14px; width: calc(100vw - 28px); }
+  .fusion-hint { display: none; }
+}
