@@ -1,3 +1,5 @@
+import { authFetch } from '../../auth/session';
+
 export interface ConceptImage {
   imageDataUrl: string;
   revisedPrompt: string;
@@ -6,7 +8,7 @@ export interface ConceptImage {
 }
 
 export const generateConceptImage = async (prompt: string, signal: AbortSignal): Promise<ConceptImage> => {
-  const response = await fetch('/api/generation/images', {
+  const response = await authFetch('/api/generation/images', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt }),

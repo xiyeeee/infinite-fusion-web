@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPointCloudTask, fetchTaskResult, getPointCloudPreview } from '../lib/point-cloud-api';
+import { getToken } from '../../auth/session';
 import type { PointCloudData } from '../lib/point-cloud-api';
 
 export interface RealtimePointCloud {
@@ -75,7 +76,7 @@ export function usePointCloudGeneration() {
     }
   }, []);
 
-  const startFromGeneratedImage = useCallback(async (generatedImageDataUrl: string) => {
+  const startFromGeneratedImage = useCallback(async (generatedImageDataUrl: string, prompt: string) => {
     abortRef.current?.abort();
     abortRef.current = new AbortController();
     socketRef.current?.close(1000, 'new task');
@@ -83,7 +84,7 @@ export function usePointCloudGeneration() {
     setState({ ...initialState, status: 'submitting', stage: 'submitting', startedAt: Date.now() });
     terminalRef.current = false;
     try {
-      const created = await createPointCloudTask(generatedImageDataUrl, abortRef.current.signal);
+      const created = await createPointCloudTask(generatedImageDataUrl, prompt, abortRef.current.signal);
       sequenceRef.current = -1;
       retryCountRef.current = 0;
       setState((previous) => ({ ...previous, taskId: created.taskId, status: 'queued', stage: 'queued', error: null }));
@@ -146,7 +147,8 @@ export function usePointCloudGeneration() {
     const connect = () => {
       if (disposed) return;
       const socketProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const socket = new WebSocket(`${socketProtocol}//${window.location.host}/ws/generation/tasks/${encodeURIComponent(taskId)}/events`);
+      const token = getToken() ?? '';
+      const socket = new WebSocket(`${socketProtocol}//${window.location.host}/ws/generation/tasks/${encodeURIComponent(taskId)}/events?access_token=${encodeURIComponent(token)}`);
       socketRef.current = socket;
       socket.onopen = () => {
         retryCountRef.current = 0;

@@ -5,7 +5,8 @@ import { useFusionStore } from './fusion-store';
 import { usePointCloudGeneration } from '../generation/hooks/use-point-cloud-generation';
 import { useTextToImageAgent } from '../generation/hooks/use-text-to-image-agent';
 import { extractImageTint } from '../generation/lib/image-color';
-import { fetchTaskResult } from '../generation/lib/point-cloud-api';
+import { conceptImageUrl, fetchTaskResult, listGenerationTasks } from '../generation/lib/point-cloud-api';
+import { clearSession, getSessionUser } from '../auth/session';
 import { GenerationGallery } from '../generation/components/generation-gallery';
 import { GenerationHud } from '../generation/components/generation-hud';
 import type { ConceptRecord, ModelRecord } from '../generation/components/generation-gallery';
@@ -20,6 +21,7 @@ export function FusionPage() {
   const headerRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const history = useFusionStore((state) => state.history);
+  const sessionUser = getSessionUser();
   const pointCloudGeneration = usePointCloudGeneration();
   const startFromGeneratedImage = pointCloudGeneration.startFromGeneratedImage;
   const textToImage = useTextToImageAgent();
@@ -30,6 +32,7 @@ export function FusionPage() {
   const [activeKind, setActiveKind] = useState<'concept' | 'model' | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [sceneError, setSceneError] = useState<string | null>(null);
+  const [loadingModelId, setLoadingModelId] = useState<string | null>(null);
   const submittedPromptRef = useRef('');
   const previousConceptRef = useRef<unknown>(null);
   const pendingConceptRef = useRef<ConceptRecord | null>(null);
@@ -47,6 +50,28 @@ export function FusionPage() {
   useEffect(() => () => {
     ownedModelUrls.current.forEach((url) => URL.revokeObjectURL(url));
     ownedModelUrls.current.clear();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listGenerationTasks()
+      .then((tasks) => {
+        if (cancelled) return;
+        const records: ModelRecord[] = tasks
+          .filter((task) => task.hasModel)
+          .map((task) => ({
+            id: task.taskId,
+            taskId: task.taskId,
+            modelUrl: null,
+            prompt: task.prompt,
+            conceptImageDataUrl: conceptImageUrl(task.taskId),
+            tint: '#d5b57c',
+            createdAt: Date.parse(task.createdAt),
+          }));
+        setModels(records);
+      })
+      .catch(() => { /* 记录读取失败不阻断创作。 */ });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -72,7 +97,7 @@ export function FusionPage() {
     pendingConceptRef.current = record;
     setPrintedPoints(0);
     setAppliedVersion(0);
-    void startFromGeneratedImage(record.imageDataUrl);
+    void startFromGeneratedImage(record.imageDataUrl, record.prompt);
   }, [textToImage.conceptImage, startFromGeneratedImage]);
 
   useEffect(() => {
@@ -100,7 +125,7 @@ export function FusionPage() {
           const next = [record, ...current.filter((item) => item.taskId !== taskId)].slice(0, 60);
           const kept = new Set(next.map((item) => item.modelUrl));
           current.forEach((item) => {
-            if (!kept.has(item.modelUrl)) {
+            if (item.modelUrl && !kept.has(item.modelUrl)) {
               URL.revokeObjectURL(item.modelUrl);
               ownedModelUrls.current.delete(item.modelUrl);
             }
@@ -141,13 +166,35 @@ export function FusionPage() {
     pendingConceptRef.current = concept;
     setPrintedPoints(0);
     setAppliedVersion(0);
-    void pointCloudGeneration.startFromGeneratedImage(concept.imageDataUrl);
+    void pointCloudGeneration.startFromGeneratedImage(concept.imageDataUrl, concept.prompt);
   };
 
-  const selectModel = (record: ModelRecord) => {
-    setActiveKind('model');
-    setActiveId(record.id);
+  const selectModel = async (record: ModelRecord) => {
     setPrompt(record.prompt);
+    if (record.modelUrl) {
+      setActiveKind('model');
+      setActiveId(record.id);
+      return;
+    }
+    if (loadingModelId) return;
+    setLoadingModelId(record.id);
+    try {
+      const blob = await fetchTaskResult(record.taskId);
+      const url = URL.createObjectURL(blob);
+      ownedModelUrls.current.add(url);
+      setModels((current) => current.map((item) => (item.id === record.id ? { ...item, modelUrl: url } : item)));
+      setActiveKind('model');
+      setActiveId(record.id);
+    } catch (cause) {
+      setSceneError(cause instanceof Error ? cause.message : '模型加载失败');
+    } finally {
+      setLoadingModelId(null);
+    }
+  };
+
+  const logout = () => {
+    clearSession();
+    window.location.reload();
   };
 
   return (
@@ -180,7 +227,10 @@ export function FusionPage() {
           </button>
           <button className={`nav-button ${historyOpen ? 'nav-button--active' : ''}`} type="button" onClick={() => setHistoryOpen(true)}>
             <History size={17} /> 历史产物
-            <span className="history-count">{history.length}</span>
+            <span className="history-count">{models.length}</span>
+          </button>
+          <button className="user-chip" type="button" onClick={logout} title="退出登录">
+            {sessionUser?.email ?? '退出'}
           </button>
         </div>
       </header>
@@ -207,7 +257,7 @@ export function FusionPage() {
             sceneError={sceneError}
           />
         )}
-        onSelectModel={selectModel}
+        onSelectModel={(record) => { void selectModel(record); }}
       />
 
       <form

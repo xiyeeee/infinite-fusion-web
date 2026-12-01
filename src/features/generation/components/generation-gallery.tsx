@@ -14,7 +14,7 @@ export interface ConceptRecord {
 export interface ModelRecord {
   id: string;
   taskId: string;
-  modelUrl: string;
+  modelUrl: string | null;
   prompt: string;
   conceptImageDataUrl: string;
   tint: string;

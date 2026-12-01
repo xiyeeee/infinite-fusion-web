@@ -1,3 +1,5 @@
+import { authFetch, authenticatedUrl } from '../../auth/session';
+
 export interface CreatePointCloudTaskResponse {
   taskId: string;
   status: string;
@@ -13,28 +15,46 @@ export interface PointCloudData {
   positions: number[][];
 }
 
-export const createPointCloudTask = async (generatedImageDataUrl: string, signal?: AbortSignal): Promise<CreatePointCloudTaskResponse> => {
-  const response = await fetch('/api/generation/tasks', {
+export interface GenerationTaskSummary {
+  taskId: string;
+  prompt: string;
+  status: string;
+  createdAt: string;
+  hasModel: boolean;
+  resultPath: string | null;
+}
+
+export const createPointCloudTask = async (generatedImageDataUrl: string, prompt: string, signal?: AbortSignal): Promise<CreatePointCloudTaskResponse> => {
+  const response = await authFetch('/api/generation/tasks', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ generatedImageDataUrl }),
+    body: JSON.stringify({ prompt, generatedImageDataUrl }),
     signal,
   });
   if (!response.ok) throw new Error(await response.text() || '无法启动 3D 模型推理');
   return response.json() as Promise<CreatePointCloudTaskResponse>;
 };
 
+export const listGenerationTasks = async (signal?: AbortSignal): Promise<GenerationTaskSummary[]> => {
+  const response = await authFetch('/api/generation/tasks', { signal });
+  if (!response.ok) throw new Error('无法读取模型记录');
+  return response.json() as Promise<GenerationTaskSummary[]>;
+};
+
 export const getPointCloudPreview = async (taskId: string, version: number, signal: AbortSignal): Promise<PointCloudData> => {
-  const response = await fetch(`/api/generation/tasks/${encodeURIComponent(taskId)}/previews/${version}`, { signal });
+  const response = await authFetch(`/api/generation/tasks/${encodeURIComponent(taskId)}/previews/${version}`, { signal });
   if (!response.ok) throw new Error('无法恢复点云预览');
   return response.json() as Promise<PointCloudData>;
 };
 
 export const fetchTaskResult = async (taskId: string, signal?: AbortSignal): Promise<Blob> => {
-  const response = await fetch(`/api/generation/tasks/${encodeURIComponent(taskId)}/result`, { signal });
+  const response = await authFetch(`/api/generation/tasks/${encodeURIComponent(taskId)}/result`, { signal });
   if (!response.ok) {
     if (response.status === 409) throw new Error('3D 模型仍在生成，请稍候');
     throw new Error(await response.text() || '无法读取 3D 模型');
   }
   return response.blob();
 };
+
+export const conceptImageUrl = (taskId: string): string =>
+  authenticatedUrl(`/api/generation/tasks/${encodeURIComponent(taskId)}/concept`);
