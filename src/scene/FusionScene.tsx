@@ -1,6 +1,6 @@
 import { Canvas } from '@react-three/fiber'
-import { Float, OrbitControls, Sparkles, useTexture } from '@react-three/drei'
-import { Suspense, useMemo } from 'react'
+import { Float, OrbitControls, Sparkles, useGLTF, useTexture } from '@react-three/drei'
+import { Suspense, useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import type { ItemKind } from '../features/fusion/fusion-store'
 import { PointCloudPreview } from '../features/generation/components/point-cloud-preview'
@@ -11,6 +11,8 @@ interface FusionSceneProps {
   rightItem: ItemKind
   isFusing: boolean
   conceptImageDataUrl: string | null
+  modelUrl: string | null
+  modelTint: string
   pointCloud: RealtimePointCloud | null
   onPointCloudApplied: (version: number) => void
   onPointCloudProgress: (count: number) => void
@@ -246,6 +248,57 @@ function CreationOrb() {
   )
 }
 
+function GeneratedModel({ url, tint }: { url: string; tint: string }) {
+  const { scene } = useGLTF(url)
+  const prepared = useMemo(() => {
+    const clone = scene.clone(true)
+    const box = new THREE.Box3().setFromObject(clone)
+    const size = box.getSize(new THREE.Vector3())
+    const center = box.getCenter(new THREE.Vector3())
+    const maxDimension = Math.max(size.x, size.y, size.z) || 1
+    const scale = 2.4 / maxDimension
+
+    clone.traverse((object) => {
+      const mesh = object as THREE.Mesh
+      if (!mesh.isMesh) return
+      if (!mesh.geometry.getAttribute('normal')) mesh.geometry.computeVertexNormals()
+      const applyMaterial = (material: THREE.Material) => {
+        const next = material.clone()
+        // 当前几何模型没有烘焙贴图，用概念图主色生成可辨认的预览材质。
+        if (next instanceof THREE.MeshStandardMaterial && !next.map) {
+          next.color.set(tint)
+          next.roughness = 0.55
+          next.metalness = 0.12
+        }
+        return next
+      }
+      mesh.material = Array.isArray(mesh.material)
+        ? mesh.material.map(applyMaterial)
+        : applyMaterial(mesh.material)
+    })
+
+    clone.position.copy(center).negate()
+    return { clone, scale }
+  }, [scene, tint])
+
+  useEffect(() => () => {
+    prepared.clone.traverse((object) => {
+      const mesh = object as THREE.Mesh
+      if (!mesh.isMesh) return
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      materials.forEach((material) => material.dispose())
+    })
+  }, [prepared])
+
+  return (
+    <Float speed={0.8} rotationIntensity={0.06} floatIntensity={0.15}>
+      <group position={[0, 1.75, -0.1]} scale={prepared.scale}>
+        <primitive object={prepared.clone} />
+      </group>
+    </Float>
+  )
+}
+
 function ConceptImagePreview({ imageDataUrl }: { imageDataUrl: string }) {
   const texture = useTexture(imageDataUrl)
   return (
@@ -268,6 +321,8 @@ function SceneContents({
   rightItem,
   isFusing,
   conceptImageDataUrl,
+  modelUrl,
+  modelTint,
   pointCloud,
   onPointCloudApplied,
   onPointCloudProgress,
@@ -325,7 +380,21 @@ function SceneContents({
           ) : null}
         </group>
       </Float>
-      {pointCloud ? (
+      {modelUrl ? (
+        <Suspense fallback={pointCloud ? (
+          <group position={[0, 1.75, -0.1]}>
+            <PointCloudPreview
+              cloud={pointCloud}
+              visible
+              printing={isFusing}
+              onApplied={onPointCloudApplied}
+              onProgress={onPointCloudProgress}
+            />
+          </group>
+        ) : null}>
+          <GeneratedModel url={modelUrl} tint={modelTint} />
+        </Suspense>
+      ) : pointCloud ? (
         <group position={[0, 1.75, -0.1]}>
           <PointCloudPreview
             cloud={pointCloud}

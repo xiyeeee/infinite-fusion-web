@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPointCloudTask, getPointCloudPreview } from '../lib/point-cloud-api';
+import { createPointCloudTask, fetchTaskResult, getPointCloudPreview } from '../lib/point-cloud-api';
 import type { PointCloudData } from '../lib/point-cloud-api';
 
 export interface RealtimePointCloud {
@@ -18,6 +18,8 @@ interface PointCloudGenerationState {
   completedSteps: number;
   totalSteps: number;
   cloud: RealtimePointCloud | null;
+  modelUrl: string | null;
+  modelLoading: boolean;
   error: string | null;
 }
 
@@ -27,6 +29,8 @@ const initialState: PointCloudGenerationState = {
   completedSteps: 0,
   totalSteps: 30,
   cloud: null,
+  modelUrl: null,
+  modelLoading: false,
   error: null,
 };
 
@@ -50,11 +54,26 @@ export function usePointCloudGeneration() {
   const sequenceRef = useRef(-1);
   const retryCountRef = useRef(0);
   const terminalRef = useRef(false);
+  const modelUrlRef = useRef<string | null>(null);
+
+  const replaceModelUrl = useCallback((url: string | null) => {
+    if (modelUrlRef.current) URL.revokeObjectURL(modelUrlRef.current);
+    modelUrlRef.current = url;
+    setState((current) => ({ ...current, modelUrl: url }));
+  }, []);
+
+  useEffect(() => () => {
+    if (modelUrlRef.current) {
+      URL.revokeObjectURL(modelUrlRef.current);
+      modelUrlRef.current = null;
+    }
+  }, []);
 
   const startFromGeneratedImage = useCallback(async (generatedImageDataUrl: string) => {
     abortRef.current?.abort();
     abortRef.current = new AbortController();
     socketRef.current?.close(1000, 'new task');
+    replaceModelUrl(null);
     setState({ ...initialState, status: 'submitting' });
     terminalRef.current = false;
     try {
@@ -74,13 +93,37 @@ export function usePointCloudGeneration() {
     socketRef.current?.close(1000, 'point-cloud view reset');
     if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
     retryTimerRef.current = null;
+    replaceModelUrl(null);
     setState(initialState);
-  }, []);
+  }, [replaceModelUrl]);
 
   useEffect(() => {
     const taskId = state.taskId;
     if (!taskId) return;
     let disposed = false;
+    let resultController: AbortController | null = null;
+
+    const loadResult = async () => {
+      if (disposed) return;
+      resultController?.abort();
+      resultController = new AbortController();
+      setState((current) => ({ ...current, modelLoading: true }));
+      try {
+        const blob = await fetchTaskResult(taskId, resultController.signal);
+        if (disposed) return;
+        const url = URL.createObjectURL(blob);
+        if (disposed) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        replaceModelUrl(url);
+        setState((current) => ({ ...current, status: 'completed', modelLoading: false }));
+      } catch (error) {
+        if (!disposed && !resultController.signal.aborted) {
+          setState((current) => ({ ...current, modelLoading: false, error: error instanceof Error ? error.message : '3D 模型读取失败' }));
+        }
+      }
+    };
 
     const loadPreview = async (version: number) => {
       abortRef.current?.abort();
@@ -122,6 +165,7 @@ export function usePointCloudGeneration() {
             if (typeof snapshotStatus === 'string') {
               const status = snapshotStatus === 'queued' ? 'queued' : snapshotStatus === 'completed' ? 'completed' : snapshotStatus === 'failed' ? 'failed' : 'running';
               terminalRef.current = status === 'completed' || status === 'failed';
+              if (status === 'completed') void loadResult();
               setState((current) => ({
                 ...current,
                 status,
@@ -141,6 +185,7 @@ export function usePointCloudGeneration() {
             }
           } else if (envelope.type === 'task_completed') {
             terminalRef.current = true;
+            void loadResult();
             setState((current) => ({ ...current, status: 'completed' }));
           } else if (envelope.type === 'task_failed') {
             terminalRef.current = true;
@@ -174,8 +219,9 @@ export function usePointCloudGeneration() {
       if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
       socketRef.current?.close(1000, 'component unmounted');
       abortRef.current?.abort();
+      resultController?.abort();
     };
-  }, [state.taskId]);
+  }, [state.taskId, replaceModelUrl]);
 
   return { ...state, reset, startFromGeneratedImage };
 }

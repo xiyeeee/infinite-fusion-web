@@ -4,6 +4,7 @@ import { ArrowRight, Box, History, LoaderCircle, Mouse, RefreshCw, Sparkles, Vol
 import { useFusionStore } from './fusion-store';
 import { usePointCloudGeneration } from '../generation/hooks/use-point-cloud-generation';
 import { useTextToImageAgent } from '../generation/hooks/use-text-to-image-agent';
+import { extractImageTint } from '../generation/lib/image-color';
 
 const FusionScene = lazy(() => import('../../scene/FusionScene').then((module) => ({ default: module.FusionScene })));
 
@@ -26,6 +27,16 @@ export function FusionPage() {
   const textToImage = useTextToImageAgent();
   const [printedPoints, setPrintedPoints] = useState(0);
   const [appliedVersion, setAppliedVersion] = useState(0);
+  const [modelTint, setModelTint] = useState('#d5b57c');
+
+  useEffect(() => {
+    if (!textToImage.conceptImage) return;
+    let cancelled = false;
+    void extractImageTint(textToImage.conceptImage.imageDataUrl)
+      .then((color) => { if (!cancelled) setModelTint(color); })
+      .catch(() => { /* 取样失败时保留默认金色。 */ });
+    return () => { cancelled = true; };
+  }, [textToImage.conceptImage]);
 
   useEffect(() => {
     const timeline = gsap.timeline({ defaults: { ease: 'power3.out' } });
@@ -65,6 +76,8 @@ export function FusionPage() {
             rightItem={selectedRight}
             isFusing={pointCloudGeneration.status === 'running' || pointCloudGeneration.status === 'reconnecting'}
             conceptImageDataUrl={textToImage.conceptImage?.imageDataUrl ?? null}
+            modelUrl={pointCloudGeneration.modelUrl}
+            modelTint={modelTint}
             pointCloud={pointCloudGeneration.cloud}
             onPointCloudApplied={setAppliedVersion}
             onPointCloudProgress={setPrintedPoints}
@@ -105,8 +118,8 @@ export function FusionPage() {
         <span className="label-line" />
       </section>
       <section className="item-label item-label--center" aria-label="AI 创作区域">
-        <span className="label-kicker">{pointCloudGeneration.cloud ? '3D 实时预览' : textToImage.conceptImage ? '概念图已就绪' : '等待你的灵感'}</span>
-        <strong>{pointCloudGeneration.cloud ? '实体正在成形' : textToImage.conceptImage ? '准备生成 3D' : '从文字开始'}</strong>
+        <span className="label-kicker">{pointCloudGeneration.modelUrl ? '完整 3D 模型' : pointCloudGeneration.cloud ? '3D 实时预览' : textToImage.conceptImage ? '概念图已就绪' : '等待你的灵感'}</span>
+        <strong>{pointCloudGeneration.modelUrl ? '模型已生成' : pointCloudGeneration.cloud ? '实体正在成形' : textToImage.conceptImage ? '准备生成 3D' : '从文字开始'}</strong>
         <span className="label-line" />
       </section>
 
@@ -190,16 +203,23 @@ export function FusionPage() {
           <div className="generation-status-heading">
             <span className={`generation-state-dot generation-state-dot--${pointCloudGeneration.status}`} />
             <strong>
-              {pointCloudGeneration.status === 'submitting' ? '准备推理任务' : pointCloudGeneration.status === 'completed' ? '点云生成完成' : pointCloudGeneration.status === 'failed' ? '生成遇到问题' : pointCloudGeneration.status === 'reconnecting' ? '正在恢复实时连接' : '正在生成点云'}
+              {pointCloudGeneration.status === 'submitting' ? '准备推理任务' : pointCloudGeneration.modelLoading ? '正在读取完整模型' : pointCloudGeneration.modelUrl ? '3D 模型已生成' : pointCloudGeneration.status === 'completed' ? '点云生成完成' : pointCloudGeneration.status === 'failed' ? '生成遇到问题' : pointCloudGeneration.status === 'reconnecting' ? '正在恢复实时连接' : '正在生成点云'}
             </strong>
             <span>{pointCloudGeneration.completedSteps}/{pointCloudGeneration.totalSteps}</span>
           </div>
           <div className="generation-progress-track"><i style={{ width: `${Math.min(100, pointCloudGeneration.completedSteps / pointCloudGeneration.totalSteps * 100)}%` }} /></div>
           <p>
-            {pointCloudGeneration.cloud
-              ? `中间预览 ${pointCloudGeneration.cloud.version} · 第 ${pointCloudGeneration.cloud.sourceStep} 步 · 已呈现 ${printedPoints.toLocaleString()}/${pointCloudGeneration.cloud.pointCount.toLocaleString()} 点${appliedVersion >= pointCloudGeneration.cloud.version ? ' · 预览完成' : ''}`
-              : '正在将确认后的 AI 概念图提交给图生 3D 服务。'}
+            {pointCloudGeneration.modelUrl
+              ? '完整几何模型已生成；当前使用概念图主色作为预览材质，未进行贴图烘焙。'
+              : pointCloudGeneration.cloud
+                ? `中间预览 ${pointCloudGeneration.cloud.version} · 第 ${pointCloudGeneration.cloud.sourceStep} 步 · 已呈现 ${printedPoints.toLocaleString()}/${pointCloudGeneration.cloud.pointCount.toLocaleString()} 点${appliedVersion >= pointCloudGeneration.cloud.version ? ' · 预览完成' : ''}`
+                : '正在将确认后的 AI 概念图提交给图生 3D 服务。'}
           </p>
+          {pointCloudGeneration.modelUrl && (
+            <a className="model-download" href={pointCloudGeneration.modelUrl} download={`infinite-fusion-${pointCloudGeneration.taskId ?? 'model'}.glb`}>
+              下载 GLB 模型
+            </a>
+          )}
           {pointCloudGeneration.error && <p className="generation-error">{pointCloudGeneration.error}</p>}
         </section>
       )}

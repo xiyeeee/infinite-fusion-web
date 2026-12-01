@@ -29,3 +29,12 @@ export const getPointCloudPreview = async (taskId: string, version: number, sign
   if (!response.ok) throw new Error('无法恢复点云预览');
   return response.json() as Promise<PointCloudData>;
 };
+
+export const fetchTaskResult = async (taskId: string, signal?: AbortSignal): Promise<Blob> => {
+  const response = await fetch(`/api/generation/tasks/${encodeURIComponent(taskId)}/result`, { signal });
+  if (!response.ok) {
+    if (response.status === 409) throw new Error('3D 模型仍在生成，请稍候');
+    throw new Error(await response.text() || '无法读取 3D 模型');
+  }
+  return response.blob();
+};
