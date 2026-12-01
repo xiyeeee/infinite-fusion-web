@@ -8,7 +8,7 @@ const STAGE_LABELS: Record<string, string> = {
   preprocessing: '正在预处理概念图',
   sampling: '正在生成形状',
   preview_decoding: '正在解码中间点云',
-  final_decoding: '正在解码最终网格',
+  final_decoding: '正在解码最终模型',
   result_saving: '正在保存模型',
   completed: '模型已生成',
   failed: '生成失败',
@@ -24,6 +24,7 @@ const formatElapsed = (seconds: number) => {
 
 export interface GenerationHudProps {
   inline?: boolean;
+  name?: string;
   status: PointCloudTaskStatus;
   stage: string | null;
   taskId: string | null;
@@ -42,6 +43,7 @@ export interface GenerationHudProps {
 
 export function GenerationHud({
   inline = false,
+  name = '',
   status,
   stage,
   taskId,
@@ -76,14 +78,14 @@ export function GenerationHud({
   else if (modelUrl) title = '3D 模型已生成';
   else if (modelLoading) title = '正在读取完整模型';
   else if (status === 'reconnecting') title = '正在恢复实时连接';
-  else if (finalizing) title = '正在生成最终网格';
+  else if (finalizing) title = '正在生成最终模型';
 
-  let detail = `形状采样 ${completedSteps}/${totalSteps} · 中间点云会在第 24 步左右出现。`;
+  let detail = '';
   if (error) detail = error;
   else if (sceneError) detail = sceneError;
   else if (modelUrl) detail = '完整几何模型已生成；当前为概念图主色预览材质，未烘焙贴图。';
   else if (modelLoading) detail = '任务已完成，正在读取完整 GLB 模型…';
-  else if (finalizing) detail = `采样 ${completedSteps}/${totalSteps} 已完成，正在解码最终网格并导出 GLB，请稍候。`;
+  else if (finalizing) detail = `采样 ${completedSteps}/${totalSteps} 已完成，正在解码最终模型并导出 GLB，请稍候。`;
   else if (cloud) detail = `中间点云 V${cloud.version}（非最终模型）· 已呈现 ${printedPoints.toLocaleString()}/${cloud.pointCount.toLocaleString()} 点${appliedVersion >= cloud.version ? ' · 点云已呈现完整' : ''}`;
   else if (status === 'queued') detail = '任务已提交，正在等待推理资源。';
   else if (status === 'submitting') detail = '正在把确认后的概念图提交给图生 3D 服务。';
@@ -96,6 +98,7 @@ export function GenerationHud({
       aria-live="polite"
       aria-label="3D 模型生成状态"
     >
+      {name && <span className="generation-hud-name" title={name}>{name}</span>}
       <div className="generation-hud-heading">
         {busy ? (
           <LoaderCircle size={16} className="spin" aria-hidden="true" />
@@ -110,7 +113,7 @@ export function GenerationHud({
       <div className={`generation-hud-progress ${finalizing || modelLoading ? 'generation-hud-progress--waiting' : ''}`}>
         <i style={{ width: `${progress}%` }} />
       </div>
-      <p>{detail}</p>
+      {detail && <p>{detail}</p>}
       {modelUrl && (
         <div className="generation-hud-actions">
           <span className="generation-hud-material"><WandSparkles size={12} /> 预览材质 · 非真实贴图</span>

@@ -312,3 +312,5 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-
 @media (max-width: 850px) {
   .user-chip { display: none; }
 }
+
+.generation-hud-name { display: block; overflow: hidden; margin-bottom: 7px; color: #efe0bf; font: 600 12px var(--serif); letter-spacing: .06em; white-space: nowrap; text-overflow: ellipsis; }

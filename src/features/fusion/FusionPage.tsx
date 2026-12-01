@@ -66,6 +66,7 @@ export function FusionPage() {
             prompt: task.prompt,
             conceptImageDataUrl: conceptImageUrl(task.taskId),
             tint: '#d5b57c',
+            status: 'completed',
             createdAt: Date.parse(task.createdAt),
           }));
         setModels(records);
@@ -101,6 +102,28 @@ export function FusionPage() {
   }, [textToImage.conceptImage, startFromGeneratedImage]);
 
   useEffect(() => {
+    const taskId = pointCloudGeneration.taskId;
+    const concept = pendingConceptRef.current;
+    if (!taskId || !concept) return;
+    setModels((current) => {
+      if (current.some((item) => item.taskId === taskId)) return current;
+      const record: ModelRecord = {
+        id: taskId,
+        taskId,
+        modelUrl: null,
+        prompt: concept.prompt,
+        conceptImageDataUrl: concept.imageDataUrl,
+        tint: concept.tint,
+        status: 'generating',
+        createdAt: Date.now(),
+      };
+      return [record, ...current].slice(0, 60);
+    });
+    setActiveKind('model');
+    setActiveId(taskId);
+  }, [pointCloudGeneration.taskId]);
+
+  useEffect(() => {
     const { taskId, modelUrl } = pointCloudGeneration;
     if (!taskId || !modelUrl || lastModelTaskRef.current === taskId) return;
     const concept = pendingConceptRef.current;
@@ -112,16 +135,18 @@ export function FusionPage() {
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
         ownedModelUrls.current.add(url);
-        const record: ModelRecord = {
-          id: crypto.randomUUID(),
-          taskId,
-          modelUrl: url,
-          prompt: concept.prompt,
-          conceptImageDataUrl: concept.imageDataUrl,
-          tint: concept.tint,
-          createdAt: Date.now(),
-        };
         setModels((current) => {
+          const existing = current.find((item) => item.taskId === taskId);
+          const record: ModelRecord = {
+            id: existing?.id ?? taskId,
+            taskId,
+            modelUrl: url,
+            prompt: existing?.prompt ?? concept.prompt,
+            conceptImageDataUrl: existing?.conceptImageDataUrl ?? concept.imageDataUrl,
+            tint: existing?.tint ?? concept.tint,
+            status: 'completed',
+            createdAt: existing?.createdAt ?? Date.now(),
+          };
           const next = [record, ...current.filter((item) => item.taskId !== taskId)].slice(0, 60);
           const kept = new Set(next.map((item) => item.modelUrl));
           current.forEach((item) => {
@@ -133,7 +158,7 @@ export function FusionPage() {
           return next;
         });
         setActiveKind('model');
-        setActiveId(record.id);
+        setActiveId(taskId);
       })
       .catch(() => { /* 保留当前概念图；任务结果仍可稍后重试。 */ });
     return () => { cancelled = true; };
@@ -144,13 +169,57 @@ export function FusionPage() {
   const activeModel = activeKind === 'model' ? models.find((item) => item.id === activeId) ?? null : null;
   const activeConceptForModel = activeConcept ?? (activeKind === 'model' && activeModel ? concepts.find((item) => item.imageDataUrl === activeModel.conceptImageDataUrl) ?? null : null);
   const activeConceptModel = activeConceptForModel ? models.find((item) => item.conceptImageDataUrl === activeConceptForModel.imageDataUrl) ?? null : null;
-  const canGenerate3d = Boolean(activeConceptForModel) && !activeConceptModel && !pointCloudBusy;
+  const canGenerate3d = Boolean(activeConceptForModel) && !pointCloudBusy && (!activeConceptModel || activeConceptModel.status === 'failed');
+  const liveTaskId = pointCloudGeneration.taskId;
   const liveCloud = pointCloudBusy ? pointCloudGeneration.cloud : null;
-  const sceneModelUrl = pointCloudBusy ? null : activeKind === 'model' ? activeModel?.modelUrl ?? null : activeKind === null ? pointCloudGeneration.modelUrl : null;
+  const selectedIsLive = Boolean(activeModel && liveTaskId && activeModel.taskId === liveTaskId);
+  const selectedCompleted = activeModel?.status === 'completed';
+  const sceneModelUrl = selectedCompleted ? activeModel?.modelUrl ?? null : null;
+  const showLiveCloud = pointCloudBusy && (!activeModel || activeModel.taskId === liveTaskId);
   const activeModelTint = activeModel ? concepts.find((item) => item.imageDataUrl === activeModel.conceptImageDataUrl)?.tint ?? activeModel.tint : null;
   const modelTint = activeModelTint ?? activeConcept?.tint ?? '#d5b57c';
-  const hudStatus = pointCloudGeneration.status === 'idle' && activeModel ? 'completed' : pointCloudGeneration.status;
-  const hudModelUrl = pointCloudBusy ? null : activeKind === 'model' ? activeModel?.modelUrl ?? null : pointCloudGeneration.status === 'completed' ? pointCloudGeneration.modelUrl : null;
+  const useLiveHud = (selectedIsLive && !selectedCompleted) || (!activeModel && pointCloudBusy);
+  const hudProps = useLiveHud
+    ? {
+        status: pointCloudGeneration.status,
+        stage: pointCloudGeneration.stage,
+        taskId: liveTaskId,
+        startedAt: pointCloudGeneration.startedAt,
+        finishedAt: pointCloudGeneration.finishedAt,
+        completedSteps: pointCloudGeneration.completedSteps,
+        totalSteps: pointCloudGeneration.totalSteps,
+        cloud: showLiveCloud ? liveCloud : null,
+        modelUrl: pointCloudBusy ? null : pointCloudGeneration.modelUrl,
+        modelLoading: pointCloudGeneration.modelLoading,
+        error: pointCloudGeneration.error,
+      }
+    : selectedCompleted
+      ? {
+          status: 'completed' as const,
+          stage: 'completed',
+          taskId: activeModel?.taskId ?? null,
+          startedAt: null,
+          finishedAt: null,
+          completedSteps: 30,
+          totalSteps: 30,
+          cloud: null,
+          modelUrl: activeModel?.modelUrl ?? null,
+          modelLoading: false,
+          error: null,
+        }
+      : {
+          status: 'idle' as const,
+          stage: null,
+          taskId: null,
+          startedAt: null,
+          finishedAt: null,
+          completedSteps: 0,
+          totalSteps: 30,
+          cloud: null,
+          modelUrl: null,
+          modelLoading: false,
+          error: null,
+        };
 
   const submitConcept = () => {
     const description = prompt.trim();
@@ -171,7 +240,7 @@ export function FusionPage() {
 
   const selectModel = async (record: ModelRecord) => {
     setPrompt(record.prompt);
-    if (record.modelUrl) {
+    if (record.taskId === liveTaskId || record.status !== 'completed' || record.modelUrl) {
       setActiveKind('model');
       setActiveId(record.id);
       return;
@@ -201,8 +270,8 @@ export function FusionPage() {
     <main className="fusion-app">
       <Suspense fallback={<div className="scene-loading" role="status">正在唤醒星界…</div>}>
         <GenerationViewport
-          cloud={liveCloud}
-          modelUrl={hudModelUrl ?? sceneModelUrl}
+          cloud={showLiveCloud ? liveCloud : null}
+          modelUrl={sceneModelUrl}
           modelTint={modelTint}
           printing={pointCloudGeneration.status === 'running' || pointCloudGeneration.status === 'reconnecting'}
           onSceneError={setSceneError}
@@ -238,20 +307,13 @@ export function FusionPage() {
       <GenerationGallery
         models={models}
         activeId={activeKind === 'model' ? activeId : null}
+        liveTaskId={liveTaskId}
+        liveStatus={pointCloudGeneration.status}
         status={(
           <GenerationHud
             inline
-            status={hudStatus}
-            stage={pointCloudGeneration.stage}
-            taskId={pointCloudGeneration.taskId}
-            startedAt={pointCloudGeneration.startedAt}
-            finishedAt={pointCloudGeneration.finishedAt}
-            completedSteps={pointCloudGeneration.completedSteps}
-            totalSteps={pointCloudGeneration.totalSteps}
-            cloud={liveCloud}
-            modelUrl={hudModelUrl}
-            modelLoading={pointCloudGeneration.modelLoading}
-            error={pointCloudGeneration.error}
+            name={activeModel?.prompt ?? pendingConceptRef.current?.prompt ?? ''}
+            {...hudProps}
             printedPoints={printedPoints}
             appliedVersion={appliedVersion}
             sceneError={sceneError}
